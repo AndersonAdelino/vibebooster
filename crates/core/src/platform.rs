@@ -1,9 +1,11 @@
-//! Win32 read-only data source.
+//! Win32 data source (read-only) and the experimental `Win32Actuator`.
 //!
-//! Only documented query APIs are called, with the minimum access rights:
+//! `Win32Source` calls only documented query APIs with the minimum access rights:
 //! `PROCESS_QUERY_LIMITED_INFORMATION` for processes and
-//! `SC_MANAGER_ENUMERATE_SERVICE` for the service manager. No API here writes
-//! system state, reads another process's memory, environment or command line.
+//! `SC_MANAGER_ENUMERATE_SERVICE` for the service manager. The only write is
+//! `Win32Actuator`'s `SetPriorityClass` (normal <-> below normal, identity
+//! checked on the same handle; VIB-13, experimental). Nothing here reads another
+//! process's memory, environment or command line.
 //! All `unsafe` is confined to this file; each block states its contract.
 
 use crate::{

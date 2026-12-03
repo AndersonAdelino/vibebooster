@@ -1,6 +1,7 @@
-//! VibeBooster core: read-only system scanner and Protection Engine.
+//! VibeBooster core: system scanner, Protection Engine, planner and journal.
 //!
-//! Nothing in this crate changes system state. Every field that could not be read
+//! The only code that changes system state is the experimental `Win32Actuator`
+//! (process priority, used through the journal after user consent). Every field that could not be read
 //! (access denied, unsupported build, API failure) is `None` and serialized as
 //! `null` ("unknown"); it is never guessed or defaulted to zero.
 

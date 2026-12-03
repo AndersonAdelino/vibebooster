@@ -6,8 +6,9 @@
 //! Restore runs in reverse order, never overwrites a change made by someone
 //! else (`conflict`) and is idempotent.
 //!
-//! This module has no Windows calls. Effects go through [`Actuator`]; only test
-//! implementations exist until the Win32 actuator passes security review (VIB-8).
+//! This module has no Windows calls. Effects go through [`Actuator`]: test mocks
+//! and the experimental `Win32Actuator` (VIB-13; not for release until the
+//! VIB-8 independent review and VM crash tests are done).
 
 use crate::protection::valid_parent;
 use crate::{Action, Decision, PlanItem, Priority, Process, Snapshot, Target};
@@ -99,7 +100,11 @@ impl Journal {
     // and are not found; add when a real case shows up.
     pub fn inherited_low_priority<'s>(&self, s: &'s Snapshot) -> Vec<&'s Process> {
         const UNIX_EPOCH_FILETIME: u64 = 116_444_736_000_000_000;
-        let start = self.started_at_unix_ms * 10_000 + UNIX_EPOCH_FILETIME;
+        // Saturating: the journal is untrusted input (T5).
+        let start = self
+            .started_at_unix_ms
+            .saturating_mul(10_000)
+            .saturating_add(UNIX_EPOCH_FILETIME);
         let is_target = |p: &Process| {
             self.entries.iter().any(|e| {
                 e.target.pid == p.pid

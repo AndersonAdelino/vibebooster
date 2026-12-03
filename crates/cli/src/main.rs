@@ -355,6 +355,10 @@ fn run_boost(o: &Opts) -> ExitCode {
             Err(why) => println!("  skipped [{}]: {why}", i.rule_id),
         }
     }
+    if ready.is_empty() {
+        println!("\nNothing applied. Nothing changed.");
+        return ExitCode::SUCCESS;
+    }
     apply_with_lock(&dir, &ready)
 }
 
