@@ -4,7 +4,7 @@
 
 VibeBooster é um utilitário desktop open source para Windows que reduz a competição por RAM, CPU e disco durante sessões de desenvolvimento com agentes de IA. Ele protege IDEs, terminais, processos relacionados e serviços essenciais enquanto aplica otimizações explicitamente autorizadas.
 
-> Status: G1 em andamento. Existe apenas um scanner somente leitura; não há booster, ações ou ganhos medidos.
+> Status: G2 em andamento. Existem scanner somente leitura e Protection Engine (classificação); não há booster, ações ou ganhos medidos.
 
 ## Objetivos
 
@@ -28,6 +28,7 @@ VibeBooster é um utilitário desktop open source para Windows que reduz a compe
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Fluxo de contribuição |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Entregas e gates |
 | [docs/SCANNER.md](docs/SCANNER.md) | Scanner G1: APIs, unknown, limites, benchmark |
+| [docs/PROTECTION.md](docs/PROTECTION.md) | Protection Engine: regras fail-closed, árvore, PID reuse |
 | [docs/LINEAR.md](docs/LINEAR.md) | Time, projeto e backlog sugeridos |
 | [docs/SETUP.md](docs/SETUP.md) | Publicação inicial e configuração do Linear |
 | [PROMPT-INICIAL.md](PROMPT-INICIAL.md) | Prompt de kickoff para agente |

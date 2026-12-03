@@ -1,4 +1,4 @@
-//! VibeBooster core: read-only system scanner.
+//! VibeBooster core: read-only system scanner and Protection Engine.
 //!
 //! Nothing in this crate changes system state. Every field that could not be read
 //! (access denied, unsupported build, API failure) is `None` and serialized as
@@ -7,11 +7,13 @@
 mod json;
 #[cfg(windows)]
 mod platform;
+mod protection;
 
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 pub use platform::Win32Source;
+pub use protection::{Category, ProtectionSet, Reason, Verdict, protect};
 
 /// Bumped on any breaking change to the JSON output.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -25,6 +27,10 @@ pub struct Snapshot {
     pub scanner_version: &'static str,
     pub taken_at_unix_ms: Option<u64>,
     pub scan_duration_ms: u64,
+    /// PID of the scanning process (VibeBooster itself).
+    pub scanner_pid: u32,
+    /// `GetSystemWindowsDirectoryW`, e.g. `C:\Windows`.
+    pub windows_dir: Option<String>,
     pub memory: Memory,
     pub cpu: Cpu,
     pub processes: Vec<Process>,
@@ -167,6 +173,7 @@ pub trait Source {
     fn probe(&mut self, pid: u32) -> Result<ProcessDetails, ProbeError>;
     fn services(&mut self) -> Result<Vec<Service>, ApiError>;
     fn self_cost(&mut self) -> SelfCost;
+    fn windows_dir(&mut self) -> Option<String>;
 }
 
 /// Takes one read-only snapshot. Only failure to enumerate processes at all is fatal;
@@ -190,6 +197,7 @@ pub fn scan<S: Source>(src: &mut S, cpu_interval: Duration) -> Result<Snapshot, 
         .map(|e| probe(src, e, listed_at))
         .collect();
     let services = src.services();
+    let windows_dir = src.windows_dir();
     let scanner_cost = src.self_cost();
 
     Ok(Snapshot {
@@ -199,6 +207,8 @@ pub fn scan<S: Source>(src: &mut S, cpu_interval: Duration) -> Result<Snapshot, 
             .and_then(|ft| ft.checked_sub(FILETIME_UNIX_EPOCH))
             .map(|t| t / 10_000),
         scan_duration_ms: started.elapsed().as_millis() as u64,
+        scanner_pid: std::process::id(),
+        windows_dir,
         memory,
         cpu,
         processes,
@@ -246,7 +256,12 @@ pub fn busy_percent(a: CpuTimes, b: CpuTimes) -> Option<f64> {
 
 impl Snapshot {
     pub fn to_json(&self) -> String {
-        json::snapshot(self)
+        json::snapshot(self, None)
+    }
+
+    /// JSON including the protection verdicts computed from this snapshot.
+    pub fn to_json_with(&self, protection: &ProtectionSet) -> String {
+        json::snapshot(self, Some(protection))
     }
 }
 

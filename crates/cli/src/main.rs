@@ -76,11 +76,11 @@ fn run_scan(json: bool, interval: Duration) -> ExitCode {
     let mut src = vibebooster_core::Win32Source::default();
     match vibebooster_core::scan(&mut src, interval) {
         Ok(s) if json => {
-            println!("{}", s.to_json());
+            println!("{}", s.to_json_with(&vibebooster_core::protect(&s)));
             ExitCode::SUCCESS
         }
         Ok(s) => {
-            print!("{}", human::render(&s));
+            print!("{}", human::render(&s, &vibebooster_core::protect(&s)));
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -98,7 +98,7 @@ fn run_scan(_json: bool, _interval: Duration) -> ExitCode {
 
 mod human {
     use std::fmt::Write;
-    use vibebooster_core::{Access, ServiceState, Snapshot};
+    use vibebooster_core::{Access, ProtectionSet, ServiceState, Snapshot};
 
     const TOP: usize = 10;
 
@@ -112,7 +112,7 @@ mod human {
         }
     }
 
-    pub fn render(s: &Snapshot) -> String {
+    pub fn render(s: &Snapshot, prot: &ProtectionSet) -> String {
         let mut o = String::new();
         let m = &s.memory;
         let w = &mut o;
@@ -176,9 +176,10 @@ mod human {
         let mut top: Vec<_> = s
             .processes
             .iter()
-            .filter(|p| p.details.private_bytes.is_some())
+            .zip(&prot.verdicts)
+            .filter(|(p, _)| p.details.private_bytes.is_some())
             .collect();
-        top.sort_by_key(|p| std::cmp::Reverse(p.details.private_bytes));
+        top.sort_by_key(|(p, _)| std::cmp::Reverse(p.details.private_bytes));
         writeln!(
             w,
             "  Top {TOP} by private bytes (denied processes not included):"
@@ -186,20 +187,40 @@ mod human {
         .unwrap();
         writeln!(
             w,
-            "  {:>7}  {:>10}  {:>10}  NAME",
-            "PID", "PRIVATE", "PRIV WS"
+            "  {:>7}  {:>10}  {:>10}  {:<9}  NAME",
+            "PID", "PRIVATE", "PRIV WS", "PROTECTED"
         )
         .unwrap();
-        for p in top.iter().take(TOP) {
+        for (p, v) in top.iter().take(TOP) {
             writeln!(
                 w,
-                "  {:>7}  {:>10}  {:>10}  {}",
+                "  {:>7}  {:>10}  {:>10}  {:<9}  {}",
                 p.pid,
                 bytes(p.details.private_bytes),
                 bytes(p.details.private_working_set_bytes),
+                if v.is_protected() { "yes" } else { "no" },
                 p.name
             )
             .unwrap();
+        }
+
+        let protected = prot.verdicts.iter().filter(|v| v.is_protected()).count();
+        writeln!(
+            w,
+            "\nProtection  {protected} protected, {} not protected (fail-closed; this version acts on nothing)",
+            prot.verdicts.len() - protected
+        )
+        .unwrap();
+        let mut by_rule: Vec<(&str, usize)> = Vec::new();
+        for r in prot.verdicts.iter().flat_map(|v| &v.reasons) {
+            match by_rule.iter_mut().find(|(l, _)| *l == r.label()) {
+                Some((_, n)) => *n += 1,
+                None => by_rule.push((r.label(), 1)),
+            }
+        }
+        by_rule.sort_by_key(|a| std::cmp::Reverse(a.1));
+        for (label, n) in by_rule {
+            writeln!(w, "  {n:>5}  {label}").unwrap();
         }
 
         match &s.services {
@@ -235,7 +256,7 @@ mod human {
         .unwrap();
         writeln!(
             w,
-            "\n'?' = unknown (not readable or not supported). Use --json for all fields."
+            "\n'?' = unknown (not readable or not supported). A process can match several\nprotection rules. Use --json for all fields and per-process reasons."
         )
         .unwrap();
         o

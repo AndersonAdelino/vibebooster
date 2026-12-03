@@ -40,6 +40,7 @@ Service enumeration failure does not fail the scan: `"services": {"status": "una
 - Units are in field names: `_bytes`, `_ms`, `_percent`.
 - `created_filetime` is a **string** of FILETIME ticks (100 ns since 1601). It exceeds 2^53, so as a JSON number it would lose precision in JavaScript. PID + `created_filetime` is the process identity key for the next gate (Protection Engine).
 - `taken_at_unix_ms` comes from the same clock as the PID-reuse check.
+- `scanner_pid` and `windows_dir` (`GetSystemWindowsDirectoryW`) are inputs to the Protection Engine; `--json` also carries a `protection` object (see [PROTECTION.md](PROTECTION.md)).
 - Paths are local data and may contain the user name. The scanner prints them only to stdout; it stores and sends nothing.
 
 ## Known limits
