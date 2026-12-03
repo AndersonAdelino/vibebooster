@@ -19,8 +19,13 @@ impl Drop for Throwaway {
 }
 
 fn spawn() -> (Throwaway, Target) {
+    use std::os::windows::process::CommandExt;
+    // CI runners run tests below normal and children inherit that (T9), so ask
+    // for normal explicitly.
+    const NORMAL_PRIORITY_CLASS: u32 = 0x20;
     let child = Command::new("ping")
         .args(["-n", "60", "127.0.0.1"])
+        .creation_flags(NORMAL_PRIORITY_CLASS)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
