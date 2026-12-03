@@ -14,6 +14,7 @@ Exit codes: `0` success, `1` scan failed (process enumeration impossible or non-
 | Creation time, exit check | `GetProcessTimes` | `PROCESS_QUERY_LIMITED_INFORMATION` |
 | Full image path | `QueryFullProcessImageNameW` | same |
 | Private bytes, private working set, working set | `GetProcessMemoryInfo` with `PROCESS_MEMORY_COUNTERS_EX2`, fallback to `_EX` | same |
+| Priority class (read only) | `GetPriorityClass` | `PROCESS_QUERY_LIMITED_INFORMATION` |
 | Session ID | `ProcessIdToSessionId` | — |
 | Win32 services: name, display name, state, host PID, shared host | `OpenSCManagerW(SC_MANAGER_ENUMERATE_SERVICE)` + `EnumServicesStatusExW(SC_ENUM_PROCESS_INFO)` | enumerate only |
 | Scanner's own cost | `GetProcessTimes`/`GetProcessMemoryInfo` on itself | — |

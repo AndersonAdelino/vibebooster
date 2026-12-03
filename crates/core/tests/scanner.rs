@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 use std::time::Duration;
 use vibebooster_core::{
-    Access, ApiError, CpuTimes, Memory, ProbeError, ProcessDetails, ProcessEntry, SelfCost,
-    Service, ServiceState, Source, busy_percent, scan,
+    Access, ApiError, CpuTimes, Memory, Priority, ProbeError, ProcessDetails, ProcessEntry,
+    SelfCost, Service, ServiceState, Source, busy_percent, scan,
 };
 
 const LISTED_AT: u64 = 133_000_000_000_000_000; // FILETIME, 2022-06
@@ -70,6 +70,7 @@ fn details(created: u64) -> ProcessDetails {
         private_bytes: Some(10 << 20),
         private_working_set_bytes: Some(4 << 20),
         working_set_bytes: Some(8 << 20),
+        priority: Some(Priority::Normal),
     }
 }
 

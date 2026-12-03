@@ -1,26 +1,38 @@
-//! `vibebooster` CLI. Only `scan` exists; it is read-only.
+//! `vibebooster` CLI. `scan` and `boost --dry-run` exist; both are read-only.
 //!
-//! Exit codes: 0 success, 1 scan failed, 2 usage error or command not implemented.
+//! Exit codes: 0 success, 1 scan or rules failure, 2 usage error or command not implemented.
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
 const USAGE: &str = "\
-VibeBooster — read-only scanner (pre-release)
+VibeBooster (pre-release). Nothing in this version changes your system.
 
 USAGE:
     vibebooster scan [--json] [--interval-ms <100..5000>]
+    vibebooster boost --dry-run [--rules <file>] [--json] [--interval-ms <100..5000>]
     vibebooster --help | --version
 
 COMMANDS:
-    scan    Read memory, CPU, processes and services. Changes nothing.
+    scan             Read memory, CPU, processes, services and protection verdicts.
+    boost --dry-run  Show what enabled rules would do. Executes nothing.
 
-status, boost, restore and diagnose are not implemented yet.
+Rules default to %LOCALAPPDATA%\\VibeBooster\\rules.toml (see rules/example.toml).
+status, boost (without --dry-run), restore and diagnose are not implemented yet.
 
 EXIT CODES:
-    0 success   1 scan failed   2 usage error / not implemented";
+    0 success   1 scan or rules failure   2 usage error / not implemented";
 
 const DEFAULT_INTERVAL_MS: u64 = 500;
+
+#[derive(Debug, PartialEq)]
+struct Opts {
+    json: bool,
+    interval: Duration,
+    dry_run: bool,
+    rules: Option<PathBuf>,
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -33,16 +45,23 @@ fn main() -> ExitCode {
             println!("vibebooster {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Some("scan") => match parse_scan(&args[1..]) {
-            Ok((json, interval)) => run_scan(json, interval),
+        Some("scan") => match parse_opts(&args[1..], false) {
+            Ok(o) => run_scan(&o),
             Err(e) => usage_error(&e),
         },
-        Some(cmd @ ("status" | "boost" | "restore" | "diagnose")) => {
-            eprintln!("vibebooster: '{cmd}' is not implemented yet; only 'scan' is available.");
-            ExitCode::from(2)
-        }
+        Some("boost") => match parse_opts(&args[1..], true) {
+            Ok(o) if o.dry_run => run_dry_run(&o),
+            Ok(_) => not_implemented("boost (without --dry-run)"),
+            Err(e) => usage_error(&e),
+        },
+        Some(cmd @ ("status" | "restore" | "diagnose")) => not_implemented(cmd),
         Some(other) => usage_error(&format!("unknown command '{other}'")),
     }
+}
+
+fn not_implemented(what: &str) -> ExitCode {
+    eprintln!("vibebooster: '{what}' is not implemented yet.");
+    ExitCode::from(2)
 }
 
 fn usage_error(msg: &str) -> ExitCode {
@@ -50,55 +69,214 @@ fn usage_error(msg: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
-fn parse_scan(args: &[String]) -> Result<(bool, Duration), String> {
-    let mut json = false;
-    let mut interval = DEFAULT_INTERVAL_MS;
+fn parse_opts(args: &[String], boost: bool) -> Result<Opts, String> {
+    let mut o = Opts {
+        json: false,
+        interval: Duration::from_millis(DEFAULT_INTERVAL_MS),
+        dry_run: false,
+        rules: None,
+    };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--json" => json = true,
+            "--json" => o.json = true,
             "--interval-ms" => {
                 let v = it.next().ok_or("--interval-ms needs a value")?;
-                interval = v
+                let ms = v
                     .parse()
                     .ok()
                     .filter(|n| (100..=5000).contains(n))
                     .ok_or("--interval-ms must be an integer from 100 to 5000")?;
+                o.interval = Duration::from_millis(ms);
+            }
+            "--dry-run" if boost => o.dry_run = true,
+            "--rules" if boost => {
+                o.rules = Some(it.next().ok_or("--rules needs a file path")?.into());
             }
             other => return Err(format!("unknown option '{other}'")),
         }
     }
-    Ok((json, Duration::from_millis(interval)))
+    Ok(o)
+}
+
+/// Rules file to use and whether the user named it explicitly.
+fn rules_path(o: &Opts) -> Option<(PathBuf, bool)> {
+    if let Some(p) = &o.rules {
+        return Some((p.clone(), true));
+    }
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    Some((
+        PathBuf::from(base).join("VibeBooster").join("rules.toml"),
+        false,
+    ))
+}
+
+/// Reads and parses rules. A missing default file means "no rules", not an error.
+fn load_rules(
+    path: &std::path::Path,
+    explicit: bool,
+) -> Result<Vec<vibebooster_core::Rule>, String> {
+    let meta = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !explicit => return Ok(vec![]),
+        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+    };
+    if meta.len() > 64 * 1024 {
+        return Err(format!("{} is larger than 64 KiB", path.display()));
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    vibebooster_core::parse_rules(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(windows)]
-fn run_scan(json: bool, interval: Duration) -> ExitCode {
+fn scan(o: &Opts) -> Result<vibebooster_core::Snapshot, ExitCode> {
     let mut src = vibebooster_core::Win32Source::default();
-    match vibebooster_core::scan(&mut src, interval) {
-        Ok(s) if json => {
-            println!("{}", s.to_json_with(&vibebooster_core::protect(&s)));
-            ExitCode::SUCCESS
-        }
-        Ok(s) => {
-            print!("{}", human::render(&s, &vibebooster_core::protect(&s)));
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("vibebooster: scan failed: {e}");
-            ExitCode::from(1)
-        }
-    }
+    vibebooster_core::scan(&mut src, o.interval).map_err(|e| {
+        eprintln!("vibebooster: scan failed: {e}");
+        ExitCode::from(1)
+    })
 }
 
 #[cfg(not(windows))]
-fn run_scan(_json: bool, _interval: Duration) -> ExitCode {
+fn scan(_o: &Opts) -> Result<vibebooster_core::Snapshot, ExitCode> {
     eprintln!("vibebooster: scan requires Windows.");
-    ExitCode::from(1)
+    Err(ExitCode::from(1))
+}
+
+fn run_scan(o: &Opts) -> ExitCode {
+    let s = match scan(o) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let prot = vibebooster_core::protect(&s);
+    if o.json {
+        println!("{}", s.to_json_with(&prot));
+    } else {
+        print!("{}", human::render(&s, &prot));
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_dry_run(o: &Opts) -> ExitCode {
+    // Validate rules before spending time on a scan.
+    let source = rules_path(o);
+    let rules = match &source {
+        Some((path, explicit)) => match load_rules(path, *explicit) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("vibebooster: {e}");
+                return ExitCode::from(1);
+            }
+        },
+        None => vec![],
+    };
+    let s = match scan(o) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let plan = vibebooster_core::plan(&s, &vibebooster_core::protect(&s), &rules);
+    if o.json {
+        println!("{}", plan.to_json());
+    } else {
+        print!(
+            "{}",
+            human::render_plan(
+                &plan,
+                source.as_ref().map(|(p, _)| p.as_path()),
+                rules.len()
+            )
+        );
+    }
+    ExitCode::SUCCESS
 }
 
 mod human {
     use std::fmt::Write;
-    use vibebooster_core::{Access, ProtectionSet, ServiceState, Snapshot};
+    use vibebooster_core::{Access, Decision, Plan, ProtectionSet, ServiceState, Skip, Snapshot};
+
+    pub fn render_plan(
+        p: &Plan,
+        rules_file: Option<&std::path::Path>,
+        rule_count: usize,
+    ) -> String {
+        let mut o = String::new();
+        let w = &mut o;
+        writeln!(w, "VibeBooster boost --dry-run (nothing is changed)\n").unwrap();
+        match rules_file {
+            Some(f) if rule_count > 0 => writeln!(w, "Rules: {} ({rule_count})", f.display()),
+            Some(f) => writeln!(
+                w,
+                "Rules: none at {} (copy rules/example.toml there to start)",
+                f.display()
+            ),
+            None => writeln!(
+                w,
+                "Rules: none (LOCALAPPDATA is not set; use --rules <file>)"
+            ),
+        }
+        .unwrap();
+
+        let proposed: Vec<_> = p.proposed().collect();
+        writeln!(
+            w,
+            "\nProposed ({}), each would need your explicit consent:",
+            proposed.len()
+        )
+        .unwrap();
+        if proposed.is_empty() {
+            writeln!(w, "  (none)").unwrap();
+        }
+        for i in &proposed {
+            let (Decision::Propose { from, to }, Some(t)) = (&i.decision, &i.target) else {
+                continue;
+            };
+            writeln!(
+                w,
+                "  [{}] {} {} -> {}  PID {}  {}\n      {}\n      why: {}",
+                i.rule_id,
+                i.action.as_str(),
+                from.as_str(),
+                to.as_str(),
+                t.pid,
+                t.name,
+                t.path,
+                i.rule_reason
+            )
+            .unwrap();
+        }
+
+        let skipped: Vec<_> = p
+            .items
+            .iter()
+            .filter_map(|i| match &i.decision {
+                Decision::Skip(s) => Some((i, s)),
+                _ => None,
+            })
+            .collect();
+        writeln!(w, "\nSkipped ({}):", skipped.len()).unwrap();
+        for (i, s) in skipped {
+            let target = i
+                .target
+                .as_ref()
+                .map_or(String::new(), |t| format!(" PID {} {}", t.pid, t.name));
+            let detail = match s {
+                Skip::Protected(rs) => format!(
+                    " ({})",
+                    rs.iter().map(|r| r.label()).collect::<Vec<_>>().join(", ")
+                ),
+                Skip::NotNormalPriority(p) => format!(" (currently {})", p.as_str()),
+                _ => String::new(),
+            };
+            writeln!(w, "  [{}]{target}: {}{detail}", i.rule_id, s.label()).unwrap();
+        }
+        writeln!(
+            w,
+            "\nNothing was changed. Applying a plan is not implemented in this version."
+        )
+        .unwrap();
+        o
+    }
 
     const TOP: usize = 10;
 
@@ -272,18 +450,39 @@ mod tests {
     }
 
     #[test]
-    fn parses_scan_options() {
-        assert_eq!(
-            parse_scan(&args(&["--json", "--interval-ms", "250"])),
-            Ok((true, Duration::from_millis(250)))
-        );
-        assert_eq!(
-            parse_scan(&[]),
-            Ok((false, Duration::from_millis(DEFAULT_INTERVAL_MS)))
-        );
-        assert!(parse_scan(&args(&["--interval-ms", "50"])).is_err());
-        assert!(parse_scan(&args(&["--interval-ms"])).is_err());
-        assert!(parse_scan(&args(&["--force"])).is_err());
+    fn parses_options() {
+        let o = parse_opts(&args(&["--json", "--interval-ms", "250"]), false).unwrap();
+        assert!(o.json && !o.dry_run && o.rules.is_none());
+        assert_eq!(o.interval, Duration::from_millis(250));
+        let d = parse_opts(&[], false).unwrap();
+        assert_eq!(d.interval, Duration::from_millis(DEFAULT_INTERVAL_MS));
+        assert!(parse_opts(&args(&["--interval-ms", "50"]), false).is_err());
+        assert!(parse_opts(&args(&["--interval-ms"]), false).is_err());
+        assert!(parse_opts(&args(&["--force"]), true).is_err());
+        // boost-only flags are rejected for scan.
+        assert!(parse_opts(&args(&["--dry-run"]), false).is_err());
+        let b = parse_opts(&args(&["--dry-run", "--rules", "r.toml"]), true).unwrap();
+        assert!(b.dry_run);
+        assert_eq!(b.rules, Some(PathBuf::from("r.toml")));
+        assert!(parse_opts(&args(&["--rules"]), true).is_err());
+    }
+
+    #[test]
+    fn missing_default_rules_is_empty_but_missing_explicit_is_error() {
+        let p = std::path::Path::new("definitely-missing-vibebooster-rules.toml");
+        assert_eq!(load_rules(p, false), Ok(vec![]));
+        assert!(load_rules(p, true).is_err());
+    }
+
+    #[test]
+    fn example_rules_file_is_valid_and_disabled() {
+        let p = std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../rules/example.toml"
+        ));
+        let rules = load_rules(p, true).unwrap();
+        assert!(!rules.is_empty());
+        assert!(rules.iter().all(|r| !r.enabled));
     }
 
     #[test]
