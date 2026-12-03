@@ -357,7 +357,7 @@ fn base_reasons(
 /// reused. A parent created after its child is provably not the real parent.
 /// When either creation time is unknown the link is kept: here it can only add
 /// protection.
-fn valid_parent(parent: &Process, child: &Process) -> bool {
+pub(crate) fn valid_parent(parent: &Process, child: &Process) -> bool {
     if parent.pid == child.pid {
         return false;
     }

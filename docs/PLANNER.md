@@ -1,6 +1,6 @@
 # Planner and `boost --dry-run` (VIB-6)
 
-`vibebooster boost --dry-run [--rules <file>] [--json]` scans, computes protection and prints what enabled rules **would** do. It executes nothing; `boost` without `--dry-run` exits `2` (not implemented).
+`vibebooster boost --dry-run [--rules <file>] [--json]` scans, computes protection and prints what enabled rules **would** do. It executes nothing. Applying the plan is `boost --experimental` (see [JOURNAL.md](JOURNAL.md#cli)); `boost` with neither flag exits `2`.
 
 ## Rules file
 
@@ -34,7 +34,7 @@ Pure and deterministic: rules in file order, matches sorted by PID.
 | Priority is not `normal` (idle, below/above normal, high, realtime) | `skip not_normal_priority`: someone set it on purpose |
 | Otherwise | `propose normal -> below_normal`, `requires_consent: true` |
 
-Each proposal is bound to PID + `created_filetime` + path. `revalidate(item, fresh_snapshot, fresh_protection)` must pass right before any future action; it fails if the process exited, the PID was reused, the path or priority changed, or the target became protected. Applying (journal, consent, real priority change) is VIB-7/VIB-8 and not part of this change.
+Each proposal is bound to PID + `created_filetime` + path. `revalidate(item, fresh_snapshot, fresh_protection)` must pass right before any future action; it fails if the process exited, the PID was reused, the path or priority changed, or the target became protected. `boost --experimental` re-scans and calls it for every item the user approved.
 
 ## Not done
 

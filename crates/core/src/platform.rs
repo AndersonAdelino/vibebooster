@@ -1,14 +1,16 @@
-//! Win32 read-only data source.
+//! Win32 data source (read-only) and the experimental `Win32Actuator`.
 //!
-//! Only documented query APIs are called, with the minimum access rights:
+//! `Win32Source` calls only documented query APIs with the minimum access rights:
 //! `PROCESS_QUERY_LIMITED_INFORMATION` for processes and
-//! `SC_MANAGER_ENUMERATE_SERVICE` for the service manager. No API here writes
-//! system state, reads another process's memory, environment or command line.
+//! `SC_MANAGER_ENUMERATE_SERVICE` for the service manager. The only write is
+//! `Win32Actuator`'s `SetPriorityClass` (normal <-> below normal, identity
+//! checked on the same handle; VIB-13, experimental). Nothing here reads another
+//! process's memory, environment or command line.
 //! All `unsafe` is confined to this file; each block states its contract.
 
 use crate::{
-    ApiError, CpuTimes, Memory, Priority, ProbeError, ProcessDetails, ProcessEntry, SelfCost,
-    Service, ServiceState, Source,
+    ActError, Actuator, ApiError, CpuTimes, Memory, Priority, ProbeError, ProcessDetails,
+    ProcessEntry, SelfCost, Service, ServiceState, Source, Target,
 };
 use std::mem::size_of;
 use std::ptr;
@@ -35,7 +37,8 @@ use windows_sys::Win32::System::SystemInformation::{
 };
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetPriorityClass, GetProcessTimes, GetSystemTimes, OpenProcess,
-    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SET_INFORMATION, QueryFullProcessImageNameW, SetPriorityClass,
 };
 
 /// Longest Win32 path in UTF-16 units.
@@ -156,6 +159,90 @@ fn mem_counters(h: HANDLE) -> MemCounters {
     }
 }
 
+/// Full image path through an already open handle.
+fn image_path(h: HANDLE, buf: &mut [u16]) -> Option<String> {
+    let mut len = buf.len() as u32;
+    // SAFETY: `buf` holds `len` u16; the API updates `len` to the chars written.
+    let ok =
+        unsafe { QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) };
+    (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+/// The only code that changes another process. Every call opens one handle,
+/// checks the full identity (creation time, path, not exited) on that handle,
+/// and only then reads or writes the priority class through it, so a PID that
+/// was reused can never be touched (threat model T1/T2).
+pub struct Win32Actuator {
+    path_buf: Vec<u16>,
+}
+
+impl Default for Win32Actuator {
+    fn default() -> Self {
+        Self {
+            path_buf: vec![0; MAX_PATH_UNITS],
+        }
+    }
+}
+
+impl Win32Actuator {
+    fn open(&mut self, t: &Target, rights: PROCESS_ACCESS_RIGHTS) -> Result<Handle, ActError> {
+        // SAFETY: no pointers; returns an owned handle or null.
+        let h = unsafe { OpenProcess(rights, 0, t.pid) };
+        if h.is_null() {
+            return Err(match last_error() {
+                ERROR_ACCESS_DENIED => ActError::Denied,
+                ERROR_INVALID_PARAMETER => ActError::Gone,
+                code => ActError::Other(code),
+            });
+        }
+        let h = Handle(h);
+        match process_times(h.0) {
+            Some((created, 0, _)) if created == t.created_filetime => {}
+            Some(_) => return Err(ActError::Gone), // other process, or exited
+            None => return Err(ActError::Other(last_error())),
+        }
+        match image_path(h.0, &mut self.path_buf) {
+            Some(p) if p.eq_ignore_ascii_case(&t.path) => Ok(h),
+            Some(_) => Err(ActError::Gone),
+            None => Err(ActError::Other(last_error())),
+        }
+    }
+}
+
+fn priority_of(h: &Handle) -> Result<Priority, ActError> {
+    // SAFETY: handle has PROCESS_QUERY_LIMITED_INFORMATION (documented as sufficient).
+    let raw = unsafe { GetPriorityClass(h.0) };
+    Priority::from_raw(raw).ok_or_else(|| ActError::Other(last_error()))
+}
+
+impl Actuator for Win32Actuator {
+    fn priority(&mut self, t: &Target) -> Result<Priority, ActError> {
+        priority_of(&self.open(t, PROCESS_QUERY_LIMITED_INFORMATION)?)
+    }
+
+    fn set_priority(&mut self, t: &Target, from: Priority, to: Priority) -> Result<(), ActError> {
+        // Defense in depth: never raise above normal, whatever the caller asks.
+        if !matches!(to, Priority::Normal | Priority::BelowNormal) {
+            return Err(ActError::Other(ERROR_INVALID_PARAMETER));
+        }
+        let h = self.open(
+            t,
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION,
+        )?;
+        if priority_of(&h)? != from {
+            return Err(ActError::Changed);
+        }
+        // SAFETY: handle has PROCESS_SET_INFORMATION, required by SetPriorityClass.
+        if unsafe { SetPriorityClass(h.0, to.raw()) } == 0 {
+            return Err(match last_error() {
+                ERROR_ACCESS_DENIED => ActError::Denied,
+                code => ActError::Other(code),
+            });
+        }
+        Ok(())
+    }
+}
+
 /// Returns (creation, exit, kernel+user) FILETIME ticks.
 fn process_times(h: HANDLE) -> Option<(u64, u64, u64)> {
     let (mut c, mut e, mut k, mut u) = (ZERO_FT, ZERO_FT, ZERO_FT, ZERO_FT);
@@ -270,19 +357,7 @@ impl Source for Win32Source {
             d.created_filetime = Some(created);
         }
 
-        let mut len = self.path_buf.len() as u32;
-        // SAFETY: buffer of `len` u16 owned by self; `len` is updated to chars written.
-        if unsafe {
-            QueryFullProcessImageNameW(
-                h.0,
-                PROCESS_NAME_WIN32,
-                self.path_buf.as_mut_ptr(),
-                &mut len,
-            )
-        } != 0
-        {
-            d.path = Some(String::from_utf16_lossy(&self.path_buf[..len as usize]));
-        }
+        d.path = image_path(h.0, &mut self.path_buf);
 
         let m = mem_counters(h.0);
         d.private_bytes = m.private_bytes;

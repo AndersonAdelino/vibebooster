@@ -1,6 +1,6 @@
 # Journal and rollback (VIB-7)
 
-`crates/core/src/journal.rs`. Records every change before it happens and undoes it later, surviving crashes. **No real action is wired to it yet**: effects go through the `Actuator` trait, which only has test implementations. The Win32 actuator (`SetPriorityClass`) is VIB-8 and needs the security review required by GOVERNANCE (high risk).
+`crates/core/src/journal.rs`. Records every change before it happens and undoes it later, surviving crashes. Effects go through the `Actuator` trait: a mock in tests and `Win32Actuator` (VIB-13, **experimental**, see below and [the threat model](security/THREAT-MODEL-VIB-8.md)).
 
 ## How it works
 
@@ -22,6 +22,7 @@ Errors stored in entries are fixed texts plus a Win32 code; no user data.
 - `FileStore`: `journal.json` in a per-user directory (CLI will use `%LOCALAPPDATA%\VibeBooster`). Writes go to `journal.json.tmp`, `sync_all`, then rename over the old file, so a crash leaves either the old or the new journal.
 - Limits: 4 MiB. Format: JSON, `version: 1`, strict reader (missing/wrong-typed field, unknown state/action/priority, other version → error). `created_filetime` is a string (exceeds 2^53).
 - A corrupt or unknown-version journal is **never deleted automatically**: `restore` refuses and touches nothing; a human decides.
+- Tampering (T5): the journal is writable by the same user, so every entry must be `before = normal`, `expected = below_normal` with an absolute `X:\` path, or the whole journal is `Corrupt`. `apply` never writes any other transition. Restore can therefore only ever set `normal`.
 - `SessionLock`: `session.lock` opened with share mode 0 (Windows). A second holder gets `Locked`. The OS releases it if the process dies.
 
 Rename uses `MoveFileExW(REPLACE_EXISTING)` via `std::fs::rename`, without `MOVEFILE_WRITE_THROUGH`. Good enough for process crashes; power-loss durability on real disks is not proven yet (noted in code).
@@ -40,8 +41,27 @@ Mutation check: moving the intent write to after the action (same number of writ
 
 Reads the journal without creating, locking or changing anything (a missing data directory stays missing). States: `idle` (no journal), `active` (applied entries, `restore` would undo them), `recovery_required` (pending entries, corrupt or unknown-version journal, or a finished session not cleaned up). Also reports whether another process holds `session.lock`. `--json` gives the same data with entry counts per state. Exit `1` only on I/O errors.
 
+## `Win32Actuator` (VIB-13, experimental)
+
+Every call opens **one** handle (`PROCESS_QUERY_LIMITED_INFORMATION`, plus `PROCESS_SET_INFORMATION` only for writes) and, on that handle, checks creation time, not exited (`GetProcessTimes`) and full path (`QueryFullProcessImageNameW`, case-insensitive). Any mismatch is `Gone`. The open handle pins the process object, so a reused PID cannot be hit between check and write (T1/T2). Writes then check the current priority on the same handle (`Changed` if it is not the expected one) and call `SetPriorityClass`. It refuses any target priority above `normal`. Access denied (elevated, other user) is `Denied`: nothing changed, no retry with more rights.
+
+Children of a process at `below_normal` start at `below_normal` too (Windows rule). `Journal::inherited_low_priority(snapshot)` lists descendants of this session's targets started after the session began that still run below normal; `vibebooster restore` prints them and **does not change them** (decision D3).
+
+## CLI
+
+- `vibebooster boost --experimental [--rules <file>]`: requires an interactive console (stdin and stdout are terminals); no `--yes`, no `--json`. Refuses if a session is open. Scans, plans, prints the warning (CPU only; children inherit; how to undo), asks `[y/N]` per proposal (only `y`/`yes` counts; EOF stops), then re-scans, re-protects and `revalidate`s each approved item before `apply` under `SessionLock`.
+- `vibebooster restore`: takes the lock, runs `restore`, prints each entry and the inherited-priority report. Exit `1` if something is still open (run again).
+
+## Tests
+
+- `tests/journal.rs` (mocks): the list above plus tampered journals refused before any write, `apply` skipping any other transition, and the T9 report.
+- `tests/actuator.rs` (Windows, real API): runs only against a `ping 127.0.0.1` child **spawned by the test itself**. Lower and restore through the journal on disk; wrong creation time or path → `Gone` and nothing written; unexpected current priority → `Changed`; never above normal; exited child → `Gone`.
+- CLI unit tests: consent parsing and per-item asking (T8), flag exclusivity.
+
 ## Not done
 
-- No Win32 actuator, no `restore` CLI command (nothing can create a session yet). `status` exists and reads the journal.
+- **Release blockers** (threat model, section 7): independent human review (D4, no reviewer named) and crash/power-off runs in a disposable VM (D5, no VM yet). Until both exist this is experimental only.
+- Elevated-target denial (T12) is not tested: needs a VM. Children of a target that already exited are not found by the T9 report.
+- The interactive `boost --experimental` flow itself has no automated end-to-end test (needs a console); its parts are tested separately.
 - No history of closed sessions (B09 History).
 - Machine-wide actions (services) would need an ACL-protected location and the elevated helper; out of scope.
