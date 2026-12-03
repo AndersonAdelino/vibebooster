@@ -1,0 +1,3 @@
+# Código de conduta
+
+Trate pessoas com respeito, discuta ideias com evidência, acolha novos contribuidores, preserve privacidade e evite assédio, ameaças, discriminação, spam e divulgação não autorizada de informações pessoais. Críticas técnicas são bem-vindas; ataques pessoais não. Reporte ao mantenedor por canal privado; se não houver, peça um canal sem expor conteúdo sensível. O mantenedor pode advertir, remover conteúdo, restringir participação ou banir em casos graves, com justificativa e proporcionalidade. Não retaliar denunciantes. Conflitos de interesse devem ser declarados; encaminhar a outro mantenedor quando possível.

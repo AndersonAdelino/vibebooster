@@ -1,0 +1,13 @@
+/target/
+**/*.rs.bk
+.env
+.env.*
+!.env.example
+*.log
+*.etl
+*.dmp
+*.pfx
+*.key
+*.pem
+/local-state/
+/benchmarks/raw/

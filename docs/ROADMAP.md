@@ -1,0 +1,16 @@
+# Roadmap — do scanner ao booster
+
+Sem datas inventadas. Avançar por gates, não por quantidade de features.
+
+| Gate | Entrega | Evidência necessária |
+|---|---|---|
+| G0 | Repo, Linear, Rust workspace mínimo, CI Windows, política de licença | Build/test e auditoria de dependências inicial; docs versionados |
+| G1 | Scanner somente leitura + CLI | Snapshot, acesso negado, métricas documentadas e benchmark do scanner |
+| G2 | Protection Engine + planejador dry-run | Fixtures, PID reuse, árvores, unknown default protected, plano revisável |
+| G3 | Journal/rollback + mocks | Idempotência, crash em cada transição, concorrência, conflitos, recuperação |
+| G4 | Ações reversíveis limitadas e helper se necessário | Prioridade/EcoQoS opt-in, testes em VM, revisão AppSec; serviços só após checar dependências |
+| G5 | UI egui sob demanda + tray | UX, IPC seguro se necessário, teclado/DPI, consumo aberto/fechado |
+| G6 | Memory Watchdog e benchmark | Alertas de órfãos, pressão real, cinco repetições por cenário e publicação dos resultados |
+| G7 | v0.1 experimental pública | CI, licença/SBOM, segurança, rollback, checksums; assinatura para distribuição privilegiada |
+
+Backlog futuro: perfis especializados, ETW se necessário, integração CLI com Orca/Forja, suporte WSL/Docker mediante detecção confiável (não parar ambientes ativos), migração Direct2D apenas se benchmark justificar. Não criar plugin system, cloud ou IA.

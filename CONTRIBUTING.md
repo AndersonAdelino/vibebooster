@@ -1,0 +1,3 @@
+# Contribuindo
+
+Obrigado pelo interesse. Leia AGENTS, GOVERNANCE, COMPLIANCE e SECURITY. Abra issue para propor ação nova, descreva cenário, evidência oficial, versão Windows, riscos, reversão e como medir. Não envie logs privados ou dados de terceiros. Use branch pequena, testes e PR com template; sem mudanças de escopo silenciosas. Ao contribuir, você declara ter direito de disponibilizar o material sob MIT, sem impedir os avisos/termos próprios de componentes de terceiros autorizados. Não é exigida cessão de direitos nem CLA neste estágio; mantenedor pode estabelecer DCO futuramente mediante decisão explícita. Código de conduta se aplica. Para vulnerabilidades, use SECURITY, não issue pública.
