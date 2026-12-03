@@ -1,0 +1,88 @@
+# Threat model — VIB-8 (first real action)
+
+Status: **proposal, awaiting maintainer approval**. Nothing in this document is implemented. Written 2026-12-03 against the code in PRs #4 (planner), #5 (journal) and #6 (status). Risk class: **high** (GOVERNANCE: priority changes).
+
+## 1. Proposed scope
+
+Split VIB-8 so the first real action needs no privilege at all:
+
+| Part | Scope | Privilege |
+|---|---|---|
+| **VIB-8a (this model)** | `lower_priority`: `SetPriorityClass(BELOW_NORMAL)` on processes of the **same user and session**, then restore | None. No UAC, no helper, no service, no IPC |
+| VIB-8b (later, own model) | Optional services (stop/start), elevated helper, IPC | Admin via UAC on demand |
+
+Explicitly out of VIB-8a: services, EcoQoS, process termination, raising any priority, any target in another session or user, any elevated target, background/scheduled operation.
+
+## 2. Assets
+
+1. The user's running work (editors, agents, terminals, dev servers): must not slow down or lose state.
+2. System stability and security components.
+3. Journal integrity: it is the only way back.
+4. User consent: nothing happens without an explicit, informed yes.
+5. Privacy: paths in the journal; no telemetry.
+
+## 3. Trust boundaries and actors
+
+| Boundary / actor | Trust | Note |
+|---|---|---|
+| User at the console | Trusted to consent | Consent is per item, per run |
+| `rules.toml` | Untrusted input | Strict parser; can only express `lower_priority` on name + full path |
+| `journal.json` | Untrusted input on read | Same-user writable; validated before any restore action |
+| Target processes | Untrusted | Can exit, be replaced (PID reuse), rename, change their own priority |
+| Other software of the same user | Same privilege | Can already do anything VibeBooster can; not a privilege boundary. In scope only for confusing VibeBooster into harming the user |
+| Elevated / other-user / system processes | Out of reach by design | `OpenProcess` is expected to fail; failure = nothing changed |
+
+## 4. Threats and controls
+
+Status: **done** = in merged/open PRs; **8a** = must be implemented and tested in VIB-8a.
+
+| # | Threat (STRIDE) | Control | Status |
+|---|---|---|---|
+| T1 | PID reused between plan and action: the wrong process is lowered (Tampering) | Re-scan + re-plan + `revalidate()` right before acting; then open **one handle** with `PROCESS_QUERY_LIMITED_INFORMATION` + `PROCESS_SET_INFORMATION`, and on **that handle** re-check creation time (`GetProcessTimes`), path (`QueryFullProcessImageNameW`) and current priority before `SetPriorityClass`. The handle pins the process object, closing the TOCTOU window | revalidate done; handle check **8a** |
+| T2 | Same TOCTOU during restore | Restore uses the same handle-based identity check; mismatch = `target_exited`, nothing written | **8a** (mock logic done) |
+| T3 | Protected or unknown process is lowered (rule mistake or malicious rule) | Protection recomputed from the fresh snapshot; any reason = skip; no override flag exists; unknown identity is never a candidate | done |
+| T4 | Malicious or broken rules file | Strict TOML subset, typed action only, limits, line-numbered errors, rules ship disabled | done |
+| T5 | Tampered journal makes restore change arbitrary processes (Tampering / Elevation) | Before restore, validate each entry: action `lower_priority`, `before = normal`, `expected = below_normal` (the only values VibeBooster can write); restore only **raises back to normal**, never above; identity + path must match via handle. Worst case of tampering: a same-user process goes from below normal to normal, which that user could do anyway | **8a** |
+| T6 | Crash, kill or power loss mid-apply/restore leaves processes lowered (Denial of service) | Write-ahead journal, recovery from real state, idempotent restore | done with mocks; **8a**: VM tests (kill at random points, hard power-off) |
+| T7 | Two instances race | `SessionLock` + `apply` refuses when a journal exists | done |
+| T8 | Consent bypass (scripted or accidental) | 8a CLI: `boost` shows the plan and asks per item; requires an interactive console; **no `--yes`**; `enabled = true` in rules is not consent; nothing is stored as consent | **8a** |
+| T9 | Children inherit below-normal (documented: a process created by an IDLE or BELOW_NORMAL process inherits its class); restore does not revert them | Restore report lists processes started by a lowered target during the session that still run below normal; **report only, never auto-change** (they may want it). Docs warn before consent | **8a** |
+| T10 | User's own work slowed (e.g. an audio app or a build lowered by mistake) | Only `normal` targets are proposed; protection covers dev workspace; plan shows path and reason; `restore` is one command; `status` shows active session | done + **8a** |
+| T11 | Privilege escalation through VibeBooster | Runs as the user; requests no elevation; no service, task, helper or IPC in 8a | by design |
+| T12 | Elevated/other-user target | `OpenProcess` fails → `failed`, nothing changed; no retry with more rights | **8a** test |
+| T13 | Information disclosure | Journal in `%LOCALAPPDATA%` (per-user ACL); errors are fixed text + Win32 code; no telemetry, no upload | done |
+| T14 | Overstated benefit (Repudiation of product claims) | Microsoft docs: priority class affects CPU scheduling only; disk/memory-heavy processes still interfere. No gain is claimed without the PRD benchmark | **8a** docs |
+| T15 | Supply chain | No new dependency: `SetPriorityClass` is in the already enabled `Win32_System_Threading` feature | by design |
+
+## 5. Tests required before merging VIB-8a
+
+Automated tests never touch the user's real processes. They spawn **their own** throwaway child process (e.g. a test binary that sleeps) and change only its priority.
+
+1. Unit (mock): validation of journal entries (T5), handle identity mismatch (T1/T2), consent refusal (T8).
+2. Windows integration (CI runner or VM): lower and restore the test child; restore after it exited; restore after its priority was changed externally (conflict); child spawned by the lowered test process is reported (T9); elevated target denied (VM only, T12).
+3. Crash (disposable VM): kill the CLI at random points during apply and restore (≥ 20 runs); one hard power-off; next `status` shows `recovery_required` or `active`, and `restore` returns the test processes to normal.
+4. Manual, on the maintainer's machine only after 1–3 pass and with an explicit plan approved: one rule, one non-workspace app, apply, `status`, restore.
+
+## 6. Merge gate for VIB-8a
+
+- This document approved by the maintainer (decisions in section 7).
+- Independent human review of PR #5 (journal) and of the VIB-8a PR. GOVERNANCE: high-risk changes require it or stay blocked for release.
+- Evidence from section 5 attached to the PR.
+- Still not a public release: G7 gates (SBOM, checksums, signing) apply separately.
+
+## 7. Decisions needed from the maintainer
+
+| # | Decision | Recommendation |
+|---|---|---|
+| D1 | Split VIB-8 into 8a (priority, no privilege) and 8b (services, helper) | Yes |
+| D2 | Consent model for 8a: interactive per-item confirmation, no `--yes`, no stored consent | Yes; stored consent ("repeat approved actions", PRD) after 8a is proven |
+| D3 | Inherited child priority (T9): report only, or also restore children | Report only |
+| D4 | Who does the independent review (GOVERNANCE requires a human other than the author) | Maintainer names a reviewer; without one, 8a can merge only as experimental and never ships in a release |
+| D5 | Where the crash/VM tests run (disposable VM availability) | Maintainer provides or approves a VM; CI runner covers items 1–2 |
+
+## References
+
+- SetPriorityClass (requires `PROCESS_SET_INFORMATION`): https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-setpriorityclass
+- Scheduling priorities (children inherit IDLE / BELOW_NORMAL): https://learn.microsoft.com/windows/win32/procthread/scheduling-priorities
+- GetPriorityClass, GetProcessTimes, QueryFullProcessImageNameW: see docs/SCANNER.md
+- Project rules: SECURITY.md, GOVERNANCE.md (risk classes), ARCHITECTURE.md (journal, IPC/elevation)
