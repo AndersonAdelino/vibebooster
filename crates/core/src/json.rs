@@ -1,7 +1,7 @@
 //! Minimal JSON writer for [`Snapshot`]. Hand-written to avoid a serde dependency
 //! for one fixed output shape. `None` is always written as `null` (unknown).
 
-use crate::{ApiError, Process, ProtectionSet, Service, Snapshot};
+use crate::{ApiError, Decision, Plan, Process, ProtectionSet, Reason, Service, Skip, Snapshot};
 use std::fmt::Write;
 
 pub fn snapshot(s: &Snapshot, protection: Option<&ProtectionSet>) -> String {
@@ -116,22 +116,100 @@ fn protection_set(o: &mut String, p: &ProtectionSet) {
         o.push(',');
         key(o, "protected");
         o.push_str(if v.is_protected() { "true" } else { "false" });
-        o.push_str(",\"reasons\":[");
-        for (j, r) in v.reasons.iter().enumerate() {
-            if j > 0 {
-                o.push(',');
-            }
-            o.push('{');
-            string(o, "rule", r.label());
-            if let Some(pid) = r.related_pid() {
-                o.push(',');
-                num(o, "pid", Some(pid as u64));
-            }
-            o.push('}');
-        }
-        o.push_str("]}");
+        o.push(',');
+        reasons(o, &v.reasons);
+        o.push('}');
     }
     o.push_str("]}");
+}
+
+fn reasons(o: &mut String, rs: &[Reason]) {
+    o.push_str("\"reasons\":[");
+    for (j, r) in rs.iter().enumerate() {
+        if j > 0 {
+            o.push(',');
+        }
+        o.push('{');
+        string(o, "rule", r.label());
+        if let Some(pid) = r.related_pid() {
+            o.push(',');
+            num(o, "pid", Some(pid as u64));
+        }
+        o.push('}');
+    }
+    o.push(']');
+}
+
+/// Dry-run plan. Items are proposals only; `requires_consent` is always true.
+pub fn plan(p: &Plan) -> String {
+    let mut o = String::with_capacity(1024 + p.items.len() * 512);
+    o.push('{');
+    num(&mut o, "schema_version", Some(crate::SCHEMA_VERSION as u64));
+    o.push_str(",\"kind\":\"plan\",\"dry_run\":true,");
+    num(
+        &mut o,
+        "snapshot_taken_at_unix_ms",
+        p.snapshot_taken_at_unix_ms,
+    );
+    o.push(',');
+    num(&mut o, "proposed", Some(p.proposed().count() as u64));
+    o.push_str(",\"items\":[");
+    for (i, it) in p.items.iter().enumerate() {
+        if i > 0 {
+            o.push(',');
+        }
+        o.push('{');
+        string(&mut o, "rule_id", &it.rule_id);
+        o.push(',');
+        string(&mut o, "rule_reason", &it.rule_reason);
+        o.push(',');
+        string(&mut o, "action", it.action.as_str());
+        o.push_str(",\"target\":");
+        match &it.target {
+            None => o.push_str("null"),
+            Some(t) => {
+                o.push('{');
+                num(&mut o, "pid", Some(t.pid as u64));
+                o.push(',');
+                filetime(&mut o, Some(t.created_filetime));
+                o.push(',');
+                string(&mut o, "name", &t.name);
+                o.push(',');
+                string(&mut o, "path", &t.path);
+                o.push('}');
+            }
+        }
+        o.push(',');
+        match &it.decision {
+            Decision::Propose { from, to } => {
+                string(&mut o, "decision", "propose");
+                o.push(',');
+                string(&mut o, "from", from.as_str());
+                o.push(',');
+                string(&mut o, "to", to.as_str());
+                o.push_str(",\"requires_consent\":true");
+            }
+            Decision::Skip(s) => {
+                string(&mut o, "decision", "skip");
+                o.push(',');
+                string(&mut o, "skip_reason", s.label());
+                match s {
+                    Skip::Protected(rs) => {
+                        o.push(',');
+                        reasons(&mut o, rs);
+                    }
+                    Skip::NotNormalPriority(p) => {
+                        o.push(',');
+                        string(&mut o, "current_priority", p.as_str());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        o.push('}');
+    }
+    o.push_str("]}");
+    o
 }
 
 /// FILETIME as a string: it exceeds 2^53 and would lose precision in JS parsers.
@@ -168,6 +246,9 @@ fn process(o: &mut String, p: &Process) {
     num(o, "private_working_set_bytes", d.private_working_set_bytes);
     o.push(',');
     num(o, "working_set_bytes", d.working_set_bytes);
+    o.push(',');
+    key(o, "priority");
+    opt_str(o, d.priority.map(|p| p.as_str()));
     o.push('}');
 }
 

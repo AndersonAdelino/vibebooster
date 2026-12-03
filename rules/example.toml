@@ -1,0 +1,21 @@
+# VibeBooster rules (schema v1). Strict subset of TOML; unknown keys are rejected.
+#
+# Copy to %LOCALAPPDATA%\VibeBooster\rules.toml and edit. Then preview with:
+#   vibebooster boost --dry-run
+#
+# - Every rule ships disabled. Enabling one is your decision.
+# - Matching needs BOTH the exe name and the full path (case-insensitive).
+# - Protected processes (system, your dev workspace, unknown) are always skipped,
+#   whatever the rule says.
+# - Only one action exists: lower_priority (normal -> below normal).
+# - Use 'single quotes' for Windows paths (no escapes needed).
+
+schema_version = 1
+
+[[rule]]
+id = "example-music-player"
+enabled = false
+action = "lower_priority"
+match_name = "Spotify.exe"
+match_path = 'C:\Users\YOU\AppData\Roaming\Spotify\Spotify.exe'
+reason = "Music player; does not need normal priority while coding"

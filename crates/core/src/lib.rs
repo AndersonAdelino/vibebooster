@@ -5,15 +5,19 @@
 //! `null` ("unknown"); it is never guessed or defaulted to zero.
 
 mod json;
+mod planner;
 #[cfg(windows)]
 mod platform;
 mod protection;
+mod rules;
 
 use std::time::{Duration, Instant};
 
+pub use planner::{Decision, Plan, PlanItem, Skip, Target, plan, revalidate};
 #[cfg(windows)]
 pub use platform::Win32Source;
 pub use protection::{Category, ProtectionSet, Reason, Verdict, protect};
+pub use rules::{Action, RULES_SCHEMA_VERSION, Rule, RulesError, parse_rules};
 
 /// Bumped on any breaking change to the JSON output.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -99,6 +103,68 @@ pub struct ProcessDetails {
     /// Requires Windows 10/11 22H2 with the 2023-09 update; `None` before that.
     pub private_working_set_bytes: Option<u64>,
     pub working_set_bytes: Option<u64>,
+    /// Current priority class (`GetPriorityClass`).
+    pub priority: Option<Priority>,
+}
+
+/// Process priority class. Raw values are the documented `*_PRIORITY_CLASS` constants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Priority {
+    Idle,
+    BelowNormal,
+    Normal,
+    AboveNormal,
+    High,
+    Realtime,
+}
+
+impl Priority {
+    pub fn from_raw(v: u32) -> Option<Self> {
+        Some(match v {
+            0x40 => Self::Idle,
+            0x4000 => Self::BelowNormal,
+            0x20 => Self::Normal,
+            0x8000 => Self::AboveNormal,
+            0x80 => Self::High,
+            0x100 => Self::Realtime,
+            _ => return None,
+        })
+    }
+
+    pub fn raw(self) -> u32 {
+        match self {
+            Self::Idle => 0x40,
+            Self::BelowNormal => 0x4000,
+            Self::Normal => 0x20,
+            Self::AboveNormal => 0x8000,
+            Self::High => 0x80,
+            Self::Realtime => 0x100,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::BelowNormal => "below_normal",
+            Self::Normal => "normal",
+            Self::AboveNormal => "above_normal",
+            Self::High => "high",
+            Self::Realtime => "realtime",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [
+            Self::Idle,
+            Self::BelowNormal,
+            Self::Normal,
+            Self::AboveNormal,
+            Self::High,
+            Self::Realtime,
+        ]
+        .into_iter()
+        .find(|p| p.as_str() == s)
+    }
 }
 
 /// Raw Tool Help entry, before per-process queries.
