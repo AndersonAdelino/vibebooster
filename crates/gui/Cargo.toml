@@ -1,0 +1,28 @@
+[package]
+name = "vibebooster-gui"
+description = "VibeBooster desktop window (egui) with optional tray icon. Read-only."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+vibebooster-core = { path = "../core" }
+# glow (OpenGL) backend, no bundled fonts: Windows' own Segoe UI is loaded at
+# runtime, so no font files or font licenses ship in the binary.
+eframe = { version = "=0.38.0", default-features = false, features = ["glow"] }
+
+# Tray icon only (Shell_NotifyIconW on a message-only window).
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "=0.101.0"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]

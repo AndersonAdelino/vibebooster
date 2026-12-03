@@ -31,6 +31,7 @@ VibeBooster é um utilitário desktop open source para Windows que reduz a compe
 | [docs/PROTECTION.md](docs/PROTECTION.md) | Protection Engine: regras fail-closed, árvore, PID reuse |
 | [docs/PLANNER.md](docs/PLANNER.md) | Regras TOML e `boost --dry-run` |
 | [docs/JOURNAL.md](docs/JOURNAL.md) | Journal write-ahead, recuperação, rollback e actuator Win32 |
+| [docs/GUI.md](docs/GUI.md) | Janela (egui) e tray, somente leitura; custo de memória medido |
 | [docs/security/THREAT-MODEL-VIB-8.md](docs/security/THREAT-MODEL-VIB-8.md) | Threat model da primeira ação real (prioridade) |
 | [docs/LINEAR.md](docs/LINEAR.md) | Time, projeto e backlog sugeridos |
 | [docs/SETUP.md](docs/SETUP.md) | Publicação inicial e configuração do Linear |
@@ -51,6 +52,7 @@ cargo deny check            # requer: cargo install cargo-deny --version 0.22.2 
 .\target\release\vibebooster.exe boost --dry-run     # plano, não executa
 .\target\release\vibebooster.exe status              # sessão: idle / active / recovery
 .\target\release\vibebooster.exe diagnose            # autodiagnóstico sem nomes nem caminhos
+.\target\release\vibebooster-gui.exe                 # janela + tray (somente leitura)
 # Build de desenvolvedor com a ação experimental (nunca em release):
 cargo build --release --features experimental-actions
 .\target\release\vibebooster.exe boost --experimental  # pergunta item a item
