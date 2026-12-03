@@ -48,6 +48,9 @@ impl Source for Mock {
     fn self_cost(&mut self) -> SelfCost {
         SelfCost::default()
     }
+    fn windows_dir(&mut self) -> Option<String> {
+        Some(r"C:\Windows".into())
+    }
 }
 
 fn entry(pid: u32, name: &str) -> ProcessEntry {

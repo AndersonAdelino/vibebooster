@@ -31,7 +31,7 @@ use windows_sys::Win32::System::Services::{
     SERVICE_WIN32, SERVICE_WIN32_SHARE_PROCESS,
 };
 use windows_sys::Win32::System::SystemInformation::{
-    GetSystemTimeAsFileTime, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+    GetSystemTimeAsFileTime, GetSystemWindowsDirectoryW, GlobalMemoryStatusEx, MEMORYSTATUSEX,
 };
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetProcessTimes, GetSystemTimes, OpenProcess, PROCESS_NAME_WIN32,
@@ -367,5 +367,13 @@ impl Source for Win32Source {
             private_working_set_bytes: m.private_working_set_bytes,
             peak_working_set_bytes: m.peak_working_set_bytes,
         }
+    }
+
+    fn windows_dir(&mut self) -> Option<String> {
+        let cap = self.path_buf.len() as u32;
+        // SAFETY: buffer of `cap` u16 owned by self. Returns chars written (without
+        // NUL), a larger required size if the buffer is too small, or 0 on failure.
+        let n = unsafe { GetSystemWindowsDirectoryW(self.path_buf.as_mut_ptr(), cap) };
+        (n > 0 && n < cap).then(|| String::from_utf16_lossy(&self.path_buf[..n as usize]))
     }
 }

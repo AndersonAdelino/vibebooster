@@ -1,10 +1,10 @@
 //! Minimal JSON writer for [`Snapshot`]. Hand-written to avoid a serde dependency
 //! for one fixed output shape. `None` is always written as `null` (unknown).
 
-use crate::{ApiError, Process, Service, Snapshot};
+use crate::{ApiError, Process, ProtectionSet, Service, Snapshot};
 use std::fmt::Write;
 
-pub fn snapshot(s: &Snapshot) -> String {
+pub fn snapshot(s: &Snapshot, protection: Option<&ProtectionSet>) -> String {
     let mut o = String::with_capacity(64 * 1024 + s.processes.len() * 256);
     o.push('{');
     num(&mut o, "schema_version", Some(s.schema_version as u64));
@@ -14,6 +14,11 @@ pub fn snapshot(s: &Snapshot) -> String {
     num(&mut o, "taken_at_unix_ms", s.taken_at_unix_ms);
     o.push(',');
     num(&mut o, "scan_duration_ms", Some(s.scan_duration_ms));
+    o.push(',');
+    num(&mut o, "scanner_pid", Some(s.scanner_pid as u64));
+    o.push(',');
+    key(&mut o, "windows_dir");
+    opt_str(&mut o, s.windows_dir.as_deref());
 
     let m = &s.memory;
     o.push_str(",\"memory\":{");
@@ -81,8 +86,61 @@ pub fn snapshot(s: &Snapshot) -> String {
     );
     o.push(',');
     num(&mut o, "peak_working_set_bytes", c.peak_working_set_bytes);
-    o.push_str("}}");
+    o.push('}');
+    if let Some(p) = protection {
+        protection_set(&mut o, p);
+    }
+    o.push('}');
     o
+}
+
+fn protection_set(o: &mut String, p: &ProtectionSet) {
+    let protected = p.verdicts.iter().filter(|v| v.is_protected()).count();
+    o.push_str(",\"protection\":{");
+    num(o, "protected", Some(protected as u64));
+    o.push(',');
+    num(
+        o,
+        "not_protected",
+        Some((p.verdicts.len() - protected) as u64),
+    );
+    o.push_str(",\"items\":[");
+    for (i, v) in p.verdicts.iter().enumerate() {
+        if i > 0 {
+            o.push(',');
+        }
+        o.push('{');
+        num(o, "pid", Some(v.pid as u64));
+        o.push(',');
+        filetime(o, v.created_filetime);
+        o.push(',');
+        key(o, "protected");
+        o.push_str(if v.is_protected() { "true" } else { "false" });
+        o.push_str(",\"reasons\":[");
+        for (j, r) in v.reasons.iter().enumerate() {
+            if j > 0 {
+                o.push(',');
+            }
+            o.push('{');
+            string(o, "rule", r.label());
+            if let Some(pid) = r.related_pid() {
+                o.push(',');
+                num(o, "pid", Some(pid as u64));
+            }
+            o.push('}');
+        }
+        o.push_str("]}");
+    }
+    o.push_str("]}");
+}
+
+/// FILETIME as a string: it exceeds 2^53 and would lose precision in JS parsers.
+fn filetime(o: &mut String, v: Option<u64>) {
+    key(o, "created_filetime");
+    match v {
+        Some(v) => write!(o, "\"{v}\"").unwrap(),
+        None => o.push_str("null"),
+    }
 }
 
 fn process(o: &mut String, p: &Process) {
@@ -98,12 +156,7 @@ fn process(o: &mut String, p: &Process) {
     o.push(',');
     string(o, "access", p.access.as_str());
     o.push(',');
-    // String, not number: FILETIME exceeds 2^53 and would lose precision in JS parsers.
-    key(o, "created_filetime");
-    match d.created_filetime {
-        Some(v) => write!(o, "\"{v}\"").unwrap(),
-        None => o.push_str("null"),
-    }
+    filetime(o, d.created_filetime);
     o.push(',');
     key(o, "path");
     opt_str(o, d.path.as_deref());
