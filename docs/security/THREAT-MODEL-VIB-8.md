@@ -1,6 +1,6 @@
 # Threat model — VIB-8 (first real action)
 
-Status: **proposal, awaiting maintainer approval**. Nothing in this document is implemented. Written 2026-12-03 against the code in PRs #4 (planner), #5 (journal) and #6 (status). Risk class: **high** (GOVERNANCE: priority changes).
+Status: **approved by the maintainer (2026-12-03)**, decisions in section 7. Not yet implemented. Written against the code merged from PRs #4 (planner), #5 (journal) and #6 (status). Risk class: **high** (GOVERNANCE: priority changes).
 
 ## 1. Proposed scope
 
@@ -70,15 +70,17 @@ Automated tests never touch the user's real processes. They spawn **their own** 
 - Evidence from section 5 attached to the PR.
 - Still not a public release: G7 gates (SBOM, checksums, signing) apply separately.
 
-## 7. Decisions needed from the maintainer
+## 7. Maintainer decisions
 
-| # | Decision | Recommendation |
-|---|---|---|
-| D1 | Split VIB-8 into 8a (priority, no privilege) and 8b (services, helper) | Yes |
-| D2 | Consent model for 8a: interactive per-item confirmation, no `--yes`, no stored consent | Yes; stored consent ("repeat approved actions", PRD) after 8a is proven |
-| D3 | Inherited child priority (T9): report only, or also restore children | Report only |
-| D4 | Who does the independent review (GOVERNANCE requires a human other than the author) | Maintainer names a reviewer; without one, 8a can merge only as experimental and never ships in a release |
-| D5 | Where the crash/VM tests run (disposable VM availability) | Maintainer provides or approves a VM; CI runner covers items 1–2 |
+Recorded 2026-12-03: the maintainer accepted every recommendation below.
+
+| # | Decision | Recommendation | Outcome |
+|---|---|---|---|
+| D1 | Split VIB-8 into 8a (priority, no privilege) and 8b (services, helper) | Yes | **Approved** |
+| D2 | Consent model for 8a: interactive per-item confirmation, no `--yes`, no stored consent | Yes; stored consent ("repeat approved actions", PRD) after 8a is proven | **Approved** |
+| D3 | Inherited child priority (T9): report only, or also restore children | Report only | **Approved** |
+| D4 | Who does the independent review (GOVERNANCE requires a human other than the author) | Maintainer names a reviewer; without one, 8a can merge only as experimental and never ships in a release | **Accepted, no reviewer named yet**: 8a may merge as experimental only; it is excluded from any release until a named human reviews PR #5 and the 8a PR |
+| D5 | Where the crash/VM tests run (disposable VM availability) | Maintainer provides or approves a VM; CI runner covers items 1–2 | **Accepted, no VM provided yet**: items 1–2 run on CI/locally against a test-owned child process; item 3 (VM crash runs) stays open and blocks release |
 
 ## References
 
