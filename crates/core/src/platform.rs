@@ -7,8 +7,8 @@
 //! All `unsafe` is confined to this file; each block states its contract.
 
 use crate::{
-    ApiError, CpuTimes, Memory, ProbeError, ProcessDetails, ProcessEntry, SelfCost, Service,
-    ServiceState, Source,
+    ApiError, CpuTimes, Memory, Priority, ProbeError, ProcessDetails, ProcessEntry, SelfCost,
+    Service, ServiceState, Source,
 };
 use std::mem::size_of;
 use std::ptr;
@@ -34,8 +34,8 @@ use windows_sys::Win32::System::SystemInformation::{
     GetSystemTimeAsFileTime, GetSystemWindowsDirectoryW, GlobalMemoryStatusEx, MEMORYSTATUSEX,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetProcessTimes, GetSystemTimes, OpenProcess, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetCurrentProcess, GetPriorityClass, GetProcessTimes, GetSystemTimes, OpenProcess,
+    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 
 /// Longest Win32 path in UTF-16 units.
@@ -288,6 +288,9 @@ impl Source for Win32Source {
         d.private_bytes = m.private_bytes;
         d.private_working_set_bytes = m.private_working_set_bytes;
         d.working_set_bytes = m.working_set_bytes;
+
+        // SAFETY: handle has PROCESS_QUERY_LIMITED_INFORMATION (documented as sufficient).
+        d.priority = Priority::from_raw(unsafe { GetPriorityClass(h.0) });
 
         let mut session = 0;
         // SAFETY: valid out-pointer.
