@@ -503,3 +503,103 @@ impl SessionLock {
             })
     }
 }
+
+impl SessionLock {
+    /// Read-only probe: true if another process holds the lock. Creates nothing.
+    pub fn is_held(dir: &Path) -> bool {
+        std::fs::File::open(dir.join("session.lock")).is_err_and(|e| e.raw_os_error() == Some(32)) // ERROR_SHARING_VIOLATION
+    }
+}
+
+// ---------- status (read-only) ----------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionState {
+    /// No journal: nothing to restore.
+    Idle,
+    /// Changes are applied and recorded; `restore` would undo them.
+    Active,
+    /// Interrupted or unreadable journal: needs recovery before any new session.
+    RecoveryRequired,
+}
+
+impl SessionState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Active => "active",
+            Self::RecoveryRequired => "recovery_required",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    pub journal_path: PathBuf,
+    pub state: SessionState,
+    pub lock_held: bool,
+    pub journal: Option<Journal>,
+    pub problem: Option<String>,
+}
+
+/// Reads the session state from `dir` without creating, locking or changing anything.
+pub fn status(dir: &Path) -> Result<Status, JournalError> {
+    let mut store = FileStore::new(dir);
+    let (state, journal, problem) = match store.load() {
+        Ok(None) => (SessionState::Idle, None, None),
+        Ok(Some(j)) => {
+            let (state, problem) = if j.entries.iter().any(|e| e.state == EntryState::Pending) {
+                (
+                    SessionState::RecoveryRequired,
+                    Some("interrupted session: pending entries".to_string()),
+                )
+            } else if j.is_open() {
+                (SessionState::Active, None)
+            } else {
+                (
+                    SessionState::RecoveryRequired,
+                    Some("finished session was not cleaned up".to_string()),
+                )
+            };
+            (state, Some(j), problem)
+        }
+        Err(e @ (JournalError::Corrupt(_) | JournalError::UnsupportedVersion(_))) => {
+            (SessionState::RecoveryRequired, None, Some(e.to_string()))
+        }
+        Err(e) => return Err(e),
+    };
+    Ok(Status {
+        journal_path: store.path(),
+        state,
+        lock_held: SessionLock::is_held(dir),
+        journal,
+        problem,
+    })
+}
+
+impl Status {
+    pub fn to_json(&self) -> String {
+        let journal = self.journal.as_ref().map(|j| {
+            let mut counts = Map::new();
+            for e in &j.entries {
+                let n = counts.entry(e.state.as_str()).or_insert(Value::from(0u64));
+                *n = Value::from(n.as_u64().unwrap_or(0) + 1);
+            }
+            json!({
+                "session_id": j.session_id,
+                "started_at_unix_ms": j.started_at_unix_ms,
+                "entries": counts,
+            })
+        });
+        json!({
+            "schema_version": crate::SCHEMA_VERSION,
+            "kind": "status",
+            "journal_path": self.journal_path.to_string_lossy(),
+            "session": self.state.as_str(),
+            "lock_held": self.lock_held,
+            "journal": journal,
+            "problem": self.problem,
+        })
+        .to_string()
+    }
+}

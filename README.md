@@ -37,7 +37,7 @@ VibeBooster é um utilitário desktop open source para Windows que reduz a compe
 
 ## Desenvolvimento
 
-Windows 11 x64 prioritário, Rust 1.100.1 (fixado em `rust-toolchain.toml`) com target MSVC; Windows 10 22H2 apenas compatibilidade de melhor esforço. Estado atual: **somente leitura** (`scan`, `boost --dry-run`); nenhuma ação de otimização existe. Detalhes em [docs/SCANNER.md](docs/SCANNER.md), [docs/PROTECTION.md](docs/PROTECTION.md) e [docs/PLANNER.md](docs/PLANNER.md).
+Windows 11 x64 prioritário, Rust 1.100.1 (fixado em `rust-toolchain.toml`) com target MSVC; Windows 10 22H2 apenas compatibilidade de melhor esforço. Estado atual: **somente leitura** (`scan`, `boost --dry-run`, `status`); nenhuma ação de otimização existe. Detalhes em [docs/SCANNER.md](docs/SCANNER.md), [docs/PROTECTION.md](docs/PROTECTION.md) e [docs/PLANNER.md](docs/PLANNER.md).
 
 ```powershell
 cargo fmt --all -- --check
@@ -48,6 +48,7 @@ cargo deny check            # requer: cargo install cargo-deny --version 0.22.2 
 .\target\release\vibebooster.exe scan                # legível
 .\target\release\vibebooster.exe scan --json         # estruturado
 .\target\release\vibebooster.exe boost --dry-run     # plano, não executa
+.\target\release\vibebooster.exe status              # sessão: idle / active / recovery
 ```
 
 ## Licença

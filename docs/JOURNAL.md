@@ -36,8 +36,12 @@ Apply/restore round trip and idempotent second restore; single session; conflict
 
 Mutation check: moving the intent write to after the action (same number of writes) makes the crash test fail with "change without journal". Restored before commit.
 
+## `vibebooster status` (VIB-4)
+
+Reads the journal without creating, locking or changing anything (a missing data directory stays missing). States: `idle` (no journal), `active` (applied entries, `restore` would undo them), `recovery_required` (pending entries, corrupt or unknown-version journal, or a finished session not cleaned up). Also reports whether another process holds `session.lock`. `--json` gives the same data with entry counts per state. Exit `1` only on I/O errors.
+
 ## Not done
 
-- No Win32 actuator, no `restore` CLI command (nothing can create a session yet).
+- No Win32 actuator, no `restore` CLI command (nothing can create a session yet). `status` exists and reads the journal.
 - No history of closed sessions (B09 History).
 - Machine-wide actions (services) would need an ACL-protected location and the elevated helper; out of scope.
