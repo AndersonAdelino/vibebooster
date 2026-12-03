@@ -205,23 +205,7 @@ fn rules_path(o: &Opts) -> Option<(PathBuf, bool)> {
     Some((data_dir()?.join("rules.toml"), false))
 }
 
-/// Reads and parses rules. A missing default file means "no rules", not an error.
-fn load_rules(
-    path: &std::path::Path,
-    explicit: bool,
-) -> Result<Vec<vibebooster_core::Rule>, String> {
-    let meta = match std::fs::metadata(path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !explicit => return Ok(vec![]),
-        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
-    };
-    if meta.len() > 64 * 1024 {
-        return Err(format!("{} is larger than 64 KiB", path.display()));
-    }
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    vibebooster_core::parse_rules(&text).map_err(|e| format!("{}: {e}", path.display()))
-}
+use vibebooster_core::load_rules;
 
 #[cfg(windows)]
 fn scan(o: &Opts) -> Result<vibebooster_core::Snapshot, ExitCode> {

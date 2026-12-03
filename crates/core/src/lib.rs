@@ -24,7 +24,7 @@ pub use planner::{Decision, Plan, PlanItem, Skip, Target, plan, revalidate};
 #[cfg(windows)]
 pub use platform::{Win32Actuator, Win32Source};
 pub use protection::{Category, ProtectionSet, Reason, Verdict, protect};
-pub use rules::{Action, RULES_SCHEMA_VERSION, Rule, RulesError, parse_rules};
+pub use rules::{Action, RULES_SCHEMA_VERSION, Rule, RulesError, load_rules, parse_rules};
 
 /// Bumped on any breaking change to the JSON output.
 pub const SCHEMA_VERSION: u32 = 1;

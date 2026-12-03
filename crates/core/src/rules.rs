@@ -75,6 +75,22 @@ enum Value {
 
 type Fields = Vec<(String, Value, usize)>;
 
+/// Reads and parses a rules file. With `explicit = false` (the default
+/// location) a missing file means "no rules", not an error.
+pub fn load_rules(path: &std::path::Path, explicit: bool) -> Result<Vec<Rule>, String> {
+    let meta = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !explicit => return Ok(vec![]),
+        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+    };
+    if meta.len() > MAX_BYTES as u64 {
+        return Err(format!("{} is larger than 64 KiB", path.display()));
+    }
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    parse_rules(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 pub fn parse_rules(src: &str) -> Result<Vec<Rule>, RulesError> {
     let err = |line: usize, msg: &str| RulesError {
         line,
