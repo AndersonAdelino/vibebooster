@@ -4,6 +4,7 @@
 //! (access denied, unsupported build, API failure) is `None` and serialized as
 //! `null` ("unknown"); it is never guessed or defaulted to zero.
 
+mod journal;
 mod json;
 mod planner;
 #[cfg(windows)]
@@ -13,6 +14,10 @@ mod rules;
 
 use std::time::{Duration, Instant};
 
+pub use journal::{
+    ActError, Actuator, Entry, EntryState, FileStore, JOURNAL_VERSION, Journal, JournalError,
+    RestoreReport, SessionLock, Store, apply, journal_from_json, journal_to_json, recover, restore,
+};
 pub use planner::{Decision, Plan, PlanItem, Skip, Target, plan, revalidate};
 #[cfg(windows)]
 pub use platform::Win32Source;

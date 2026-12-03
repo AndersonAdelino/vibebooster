@@ -30,6 +30,7 @@ VibeBooster é um utilitário desktop open source para Windows que reduz a compe
 | [docs/SCANNER.md](docs/SCANNER.md) | Scanner G1: APIs, unknown, limites, benchmark |
 | [docs/PROTECTION.md](docs/PROTECTION.md) | Protection Engine: regras fail-closed, árvore, PID reuse |
 | [docs/PLANNER.md](docs/PLANNER.md) | Regras TOML e `boost --dry-run` |
+| [docs/JOURNAL.md](docs/JOURNAL.md) | Journal write-ahead, recuperação e rollback (só mocks) |
 | [docs/LINEAR.md](docs/LINEAR.md) | Time, projeto e backlog sugeridos |
 | [docs/SETUP.md](docs/SETUP.md) | Publicação inicial e configuração do Linear |
 | [PROMPT-INICIAL.md](PROMPT-INICIAL.md) | Prompt de kickoff para agente |

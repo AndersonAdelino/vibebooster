@@ -1,0 +1,341 @@
+//! Journal and rollback with mock storage and a mock actuator, including a crash
+//! injected at every journal write. No real process is touched.
+
+use std::collections::HashMap;
+use vibebooster_core::{
+    ActError, Action, Actuator, Decision, EntryState, FileStore, Journal, JournalError, PlanItem,
+    Priority, SessionLock, Store, Target, apply, journal_from_json, journal_to_json, restore,
+};
+
+const T0: u64 = 133_000_000_000_000_000;
+
+/// Fake processes keyed by identity. Records every write.
+#[derive(Default, Clone)]
+struct Procs {
+    prio: HashMap<(u32, u64), Priority>,
+    deny_writes: bool,
+    writes: usize,
+}
+
+impl Procs {
+    fn new(pids: &[u32]) -> Self {
+        Self {
+            prio: pids
+                .iter()
+                .map(|&p| ((p, T0 + p as u64), Priority::Normal))
+                .collect(),
+            ..Default::default()
+        }
+    }
+    fn get(&self, pid: u32) -> Option<Priority> {
+        self.prio.get(&(pid, T0 + pid as u64)).copied()
+    }
+    fn put(&mut self, pid: u32, p: Priority) {
+        self.prio.insert((pid, T0 + pid as u64), p);
+    }
+}
+
+impl Actuator for Procs {
+    fn priority(&mut self, pid: u32, ct: u64) -> Result<Priority, ActError> {
+        self.prio.get(&(pid, ct)).copied().ok_or(ActError::Gone)
+    }
+    fn set_priority(&mut self, pid: u32, ct: u64, p: Priority) -> Result<(), ActError> {
+        if self.deny_writes {
+            return Err(ActError::Denied);
+        }
+        let slot = self.prio.get_mut(&(pid, ct)).ok_or(ActError::Gone)?;
+        *slot = p;
+        self.writes += 1;
+        Ok(())
+    }
+}
+
+/// Stores the serialized JSON (exercising the real codec). `crash_at = n` makes
+/// the n-th save fail without writing, as if power was lost.
+#[derive(Default)]
+struct Mem {
+    data: Option<String>,
+    saves: usize,
+    crash_at: Option<usize>,
+}
+
+impl Store for Mem {
+    fn load(&mut self) -> Result<Option<Journal>, JournalError> {
+        self.data.as_deref().map(journal_from_json).transpose()
+    }
+    fn save(&mut self, j: &Journal) -> Result<(), JournalError> {
+        let n = self.saves;
+        self.saves += 1;
+        if self.crash_at == Some(n) {
+            return Err(JournalError::Io("simulated crash".into()));
+        }
+        self.data = Some(journal_to_json(j));
+        Ok(())
+    }
+    fn clear(&mut self) -> Result<(), JournalError> {
+        self.data = None;
+        Ok(())
+    }
+}
+
+fn item(pid: u32) -> PlanItem {
+    PlanItem {
+        rule_id: format!("r{pid}"),
+        rule_reason: "test".into(),
+        action: Action::LowerPriority,
+        target: Some(Target {
+            pid,
+            created_filetime: T0 + pid as u64,
+            name: "app.exe".into(),
+            path: r"C:\app.exe".into(),
+        }),
+        decision: Decision::Propose {
+            from: Priority::Normal,
+            to: Priority::BelowNormal,
+        },
+    }
+}
+
+const PIDS: [u32; 3] = [10, 20, 30];
+
+fn items() -> Vec<PlanItem> {
+    PIDS.iter().map(|&p| item(p)).collect()
+}
+
+fn states(j: &Journal) -> Vec<EntryState> {
+    j.entries.iter().map(|e| e.state).collect()
+}
+
+#[test]
+fn apply_then_restore_returns_to_original_and_is_idempotent() {
+    let (mut procs, mut store) = (Procs::new(&PIDS), Mem::default());
+    let its = items();
+    let refs: Vec<&PlanItem> = its.iter().collect();
+
+    let j = apply(&refs, &mut store, &mut procs).unwrap();
+    assert_eq!(states(&j), [EntryState::Applied; 3]);
+    assert!(
+        PIDS.iter()
+            .all(|&p| procs.get(p) == Some(Priority::BelowNormal))
+    );
+    assert!(store.data.is_some());
+
+    let r = restore(&mut store, &mut procs).unwrap();
+    assert!(r.closed);
+    assert_eq!(
+        states(r.journal.as_ref().unwrap()),
+        [EntryState::Restored; 3]
+    );
+    assert!(PIDS.iter().all(|&p| procs.get(p) == Some(Priority::Normal)));
+    assert!(store.data.is_none());
+
+    let writes = procs.writes;
+    let again = restore(&mut store, &mut procs).unwrap();
+    assert_eq!(again.journal, None);
+    assert_eq!(procs.writes, writes);
+}
+
+#[test]
+fn only_one_session_at_a_time() {
+    let (mut procs, mut store) = (Procs::new(&PIDS), Mem::default());
+    let its = items();
+    apply(&[&its[0]], &mut store, &mut procs).unwrap();
+    assert_eq!(
+        apply(&[&its[1]], &mut store, &mut procs),
+        Err(JournalError::SessionActive)
+    );
+}
+
+#[test]
+fn external_change_is_a_conflict_and_is_not_overwritten() {
+    let (mut procs, mut store) = (Procs::new(&PIDS), Mem::default());
+    let its = items();
+    apply(&[&its[0]], &mut store, &mut procs).unwrap();
+    procs.put(10, Priority::High); // the user changed it meanwhile
+    let r = restore(&mut store, &mut procs).unwrap();
+    assert_eq!(states(r.journal.as_ref().unwrap()), [EntryState::Conflict]);
+    assert_eq!(procs.get(10), Some(Priority::High));
+    assert!(r.closed);
+}
+
+#[test]
+fn changed_before_apply_is_not_touched() {
+    let (mut procs, mut store) = (Procs::new(&PIDS), Mem::default());
+    procs.put(10, Priority::Idle);
+    let its = items();
+    let j = apply(&[&its[0]], &mut store, &mut procs).unwrap();
+    assert_eq!(states(&j), [EntryState::Conflict]);
+    assert_eq!(procs.writes, 0);
+    // Nothing applied: no session is left behind.
+    assert!(store.data.is_none());
+}
+
+#[test]
+fn exited_target_needs_no_restore() {
+    let (mut procs, mut store) = (Procs::new(&PIDS), Mem::default());
+    let its = items();
+    apply(&[&its[0]], &mut store, &mut procs).unwrap();
+    procs.prio.clear();
+    // PID reused by a newer process: different identity, must not be touched.
+    procs.prio.insert((10, T0 + 999), Priority::BelowNormal);
+    let r = restore(&mut store, &mut procs).unwrap();
+    assert_eq!(
+        states(r.journal.as_ref().unwrap()),
+        [EntryState::TargetExited]
+    );
+    assert_eq!(procs.prio[&(10, T0 + 999)], Priority::BelowNormal);
+}
+
+#[test]
+fn failed_restore_stays_open_and_retries() {
+    let (mut procs, mut store) = (Procs::new(&PIDS), Mem::default());
+    let its = items();
+    apply(&[&its[0]], &mut store, &mut procs).unwrap();
+    procs.deny_writes = true;
+    let r = restore(&mut store, &mut procs).unwrap();
+    assert!(!r.closed);
+    let e = &r.journal.as_ref().unwrap().entries[0];
+    assert_eq!(e.state, EntryState::Applied);
+    assert_eq!(e.error.as_deref(), Some("restore priority: access denied"));
+    procs.deny_writes = false;
+    assert!(restore(&mut store, &mut procs).unwrap().closed);
+    assert_eq!(procs.get(10), Some(Priority::Normal));
+}
+
+#[test]
+fn apply_failure_changes_nothing() {
+    let (mut procs, mut store) = (Procs::new(&PIDS), Mem::default());
+    procs.deny_writes = true;
+    let its = items();
+    let j = apply(&[&its[0]], &mut store, &mut procs).unwrap();
+    assert_eq!(states(&j), [EntryState::Failed]);
+    assert_eq!(
+        j.entries[0].error.as_deref(),
+        Some("set priority: access denied")
+    );
+    assert_eq!(procs.get(10), Some(Priority::Normal));
+}
+
+#[test]
+fn crash_at_every_journal_write_recovers_to_original() {
+    // Count the saves of a clean run, then crash at each one.
+    let its = items();
+    let refs: Vec<&PlanItem> = its.iter().collect();
+    let mut clean = Mem::default();
+    apply(&refs, &mut clean, &mut Procs::new(&PIDS)).unwrap();
+    let total = clean.saves;
+    assert_eq!(total, 1 + 2 * PIDS.len());
+
+    for n in 0..total {
+        let mut procs = Procs::new(&PIDS);
+        let mut store = Mem {
+            crash_at: Some(n),
+            ..Default::default()
+        };
+        assert!(apply(&refs, &mut store, &mut procs).is_err(), "crash {n}");
+        // Write-ahead: every changed process has a durable journal entry.
+        let durable = store.load().unwrap();
+        for &p in &PIDS {
+            if procs.get(p) != Some(Priority::Normal) {
+                let j = durable.as_ref().expect("change without journal");
+                assert!(
+                    j.entries.iter().any(|e| e.target.pid == p),
+                    "crash {n}, pid {p}"
+                );
+            }
+        }
+        // "Reboot": restart from what is on disk.
+        store.crash_at = None;
+        let r = restore(&mut store, &mut procs).unwrap();
+        assert!(r.closed, "crash {n}");
+        for &p in &PIDS {
+            assert_eq!(procs.get(p), Some(Priority::Normal), "crash {n}, pid {p}");
+        }
+        assert!(store.data.is_none());
+    }
+}
+
+#[test]
+fn crash_during_restore_is_resumable() {
+    let its = items();
+    let refs: Vec<&PlanItem> = its.iter().collect();
+    for n in 0..PIDS.len() {
+        let (mut procs, mut store) = (Procs::new(&PIDS), Mem::default());
+        apply(&refs, &mut store, &mut procs).unwrap();
+        store.crash_at = Some(store.saves + n);
+        assert!(restore(&mut store, &mut procs).is_err());
+        store.crash_at = None;
+        assert!(restore(&mut store, &mut procs).unwrap().closed, "crash {n}");
+        assert!(PIDS.iter().all(|&p| procs.get(p) == Some(Priority::Normal)));
+    }
+}
+
+#[test]
+fn corrupt_or_unknown_journal_is_refused_and_kept() {
+    let mut procs = Procs::new(&PIDS);
+    for bad in [
+        "",
+        "{",
+        "[]",
+        r#"{"version":1}"#,
+        r#"{"version":1,"session_id":"s","started_at_unix_ms":1,"entries":[{"seq":0}]}"#,
+    ] {
+        let mut store = Mem {
+            data: Some(bad.into()),
+            ..Default::default()
+        };
+        assert!(
+            matches!(
+                restore(&mut store, &mut procs),
+                Err(JournalError::Corrupt(_))
+            ),
+            "{bad:?}"
+        );
+        assert_eq!(store.data.as_deref(), Some(bad));
+    }
+    let mut store = Mem {
+        data: Some(r#"{"version":2,"session_id":"s","started_at_unix_ms":1,"entries":[]}"#.into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        restore(&mut store, &mut procs),
+        Err(JournalError::UnsupportedVersion(2))
+    );
+    assert_eq!(procs.writes, 0);
+}
+
+#[test]
+fn json_round_trip_keeps_identity_exact() {
+    let (mut procs, mut store) = (Procs::new(&PIDS), Mem::default());
+    let its = items();
+    let j = apply(&[&its[2]], &mut store, &mut procs).unwrap();
+    let text = journal_to_json(&j);
+    assert!(
+        text.contains(r#""created_filetime":"133000000000000030""#),
+        "{text}"
+    );
+    assert_eq!(journal_from_json(&text).unwrap(), j);
+}
+
+#[test]
+fn file_store_and_lock() {
+    let dir = std::env::temp_dir().join(format!("vibebooster-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (mut procs, mut store) = (Procs::new(&PIDS), FileStore::new(&dir));
+    {
+        let _lock = SessionLock::acquire(&dir).unwrap();
+        #[cfg(windows)]
+        assert!(matches!(
+            SessionLock::acquire(&dir),
+            Err(JournalError::Locked)
+        ));
+        let its = items();
+        apply(&[&its[0]], &mut store, &mut procs).unwrap();
+        assert!(store.path().exists());
+        assert!(!dir.join("journal.json.tmp").exists());
+    }
+    assert!(SessionLock::acquire(&dir).is_ok()); // released on drop
+    assert!(restore(&mut store, &mut procs).unwrap().closed);
+    assert!(!store.path().exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -1,0 +1,505 @@
+//! Session journal and rollback (VIB-7).
+//!
+//! Write-ahead rule: an entry is persisted as `pending` **before** its action
+//! runs, and its outcome is persisted right after. After a crash, `pending`
+//! entries are resolved by inspecting the real state, never by assuming success.
+//! Restore runs in reverse order, never overwrites a change made by someone
+//! else (`conflict`) and is idempotent.
+//!
+//! This module has no Windows calls. Effects go through [`Actuator`]; only test
+//! implementations exist until the Win32 actuator passes security review (VIB-8).
+
+use crate::{Action, Decision, PlanItem, Priority, Target};
+use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
+
+pub const JOURNAL_VERSION: u64 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryState {
+    /// Intent recorded; action may or may not have happened.
+    Pending,
+    /// Changed by us; must be restored.
+    Applied,
+    Restored,
+    /// State differed from what we expected; left untouched.
+    Conflict,
+    /// Action was not applied (error before any change).
+    Failed,
+    /// The target process no longer exists; nothing to restore.
+    TargetExited,
+}
+
+impl EntryState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Applied => "applied",
+            Self::Restored => "restored",
+            Self::Conflict => "conflict",
+            Self::Failed => "failed",
+            Self::TargetExited => "target_exited",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        [
+            Self::Pending,
+            Self::Applied,
+            Self::Restored,
+            Self::Conflict,
+            Self::Failed,
+            Self::TargetExited,
+        ]
+        .into_iter()
+        .find(|x| x.as_str() == s)
+    }
+
+    /// Still needs work from restore/recovery.
+    pub fn is_open(self) -> bool {
+        matches!(self, Self::Pending | Self::Applied)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub seq: u32,
+    pub rule_id: String,
+    pub action: Action,
+    pub target: Target,
+    pub before: Priority,
+    pub expected: Priority,
+    pub state: EntryState,
+    pub updated_at_unix_ms: u64,
+    /// Sanitized: fixed text plus a Win32 code, never paths or user data.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Journal {
+    pub version: u64,
+    pub session_id: String,
+    pub started_at_unix_ms: u64,
+    pub entries: Vec<Entry>,
+}
+
+impl Journal {
+    pub fn is_open(&self) -> bool {
+        self.entries.iter().any(|e| e.state.is_open())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JournalError {
+    Io(String),
+    /// Unreadable or invalid journal. Never auto-deleted: needs a human decision.
+    Corrupt(String),
+    UnsupportedVersion(u64),
+    /// A session is already recorded; restore it before starting another.
+    SessionActive,
+    /// Another VibeBooster process holds the session lock.
+    Locked,
+}
+
+impl std::fmt::Display for JournalError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "journal I/O error: {e}"),
+            Self::Corrupt(e) => write!(f, "journal is corrupt: {e}"),
+            Self::UnsupportedVersion(v) => write!(f, "journal version {v} is not supported"),
+            Self::SessionActive => write!(f, "a session is already active; restore it first"),
+            Self::Locked => write!(f, "another VibeBooster process is running a session"),
+        }
+    }
+}
+
+impl std::error::Error for JournalError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActError {
+    /// No process with this PID + creation time.
+    Gone,
+    Denied,
+    Other(u32),
+}
+
+impl ActError {
+    fn describe(self, what: &str) -> String {
+        match self {
+            Self::Gone => format!("{what}: target exited"),
+            Self::Denied => format!("{what}: access denied"),
+            Self::Other(c) => format!("{what} failed (Win32 error {c})"),
+        }
+    }
+}
+
+/// The only way this module touches a process. Implementations must check
+/// that `pid` still has `created_filetime` before reading or writing.
+pub trait Actuator {
+    fn priority(&mut self, pid: u32, created_filetime: u64) -> Result<Priority, ActError>;
+    fn set_priority(
+        &mut self,
+        pid: u32,
+        created_filetime: u64,
+        p: Priority,
+    ) -> Result<(), ActError>;
+}
+
+/// Durable journal storage. `save` must be atomic: after a crash, `load`
+/// returns either the previous or the new journal, never a mix.
+pub trait Store {
+    fn load(&mut self) -> Result<Option<Journal>, JournalError>;
+    fn save(&mut self, j: &Journal) -> Result<(), JournalError>;
+    /// Removes the journal once the session is fully closed.
+    fn clear(&mut self) -> Result<(), JournalError>;
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Applies proposals the caller has already consented to and revalidated.
+/// Non-proposal items are ignored. Stops at the first storage error so no
+/// action ever runs without a durable intent record.
+pub fn apply<S: Store, A: Actuator>(
+    items: &[&PlanItem],
+    store: &mut S,
+    act: &mut A,
+) -> Result<Journal, JournalError> {
+    if store.load()?.is_some() {
+        return Err(JournalError::SessionActive);
+    }
+    let started = now_ms();
+    let mut j = Journal {
+        version: JOURNAL_VERSION,
+        session_id: format!("{started:x}-{:x}", std::process::id()),
+        started_at_unix_ms: started,
+        entries: Vec::new(),
+    };
+    store.save(&j)?;
+
+    for item in items {
+        let (Decision::Propose { from, to }, Some(target)) = (&item.decision, &item.target) else {
+            continue;
+        };
+        let i = j.entries.len();
+        j.entries.push(Entry {
+            seq: i as u32,
+            rule_id: item.rule_id.clone(),
+            action: item.action,
+            target: target.clone(),
+            before: *from,
+            expected: *to,
+            state: EntryState::Pending,
+            updated_at_unix_ms: now_ms(),
+            error: None,
+        });
+        store.save(&j)?; // intent is durable before the action
+
+        let (pid, ct) = (target.pid, target.created_filetime);
+        let (state, error) = match act.priority(pid, ct) {
+            Err(ActError::Gone) => (EntryState::TargetExited, None),
+            Err(e) => (EntryState::Failed, Some(e.describe("read priority"))),
+            Ok(cur) if cur != *from => (
+                EntryState::Conflict,
+                Some("priority changed before apply".into()),
+            ),
+            Ok(_) => match act.set_priority(pid, ct, *to) {
+                Ok(()) => (EntryState::Applied, None),
+                Err(ActError::Gone) => (EntryState::TargetExited, None),
+                Err(e) => (EntryState::Failed, Some(e.describe("set priority"))),
+            },
+        };
+        set(&mut j.entries[i], state, error);
+        store.save(&j)?;
+    }
+    if !j.is_open() {
+        store.clear()?; // nothing changed on the system: no session to keep
+    }
+    Ok(j)
+}
+
+fn set(e: &mut Entry, state: EntryState, error: Option<String>) {
+    e.state = state;
+    e.error = error;
+    e.updated_at_unix_ms = now_ms();
+}
+
+/// Resolves `pending` entries left by a crash by looking at the real state.
+pub fn recover<S: Store, A: Actuator>(
+    store: &mut S,
+    act: &mut A,
+) -> Result<Option<Journal>, JournalError> {
+    let Some(mut j) = store.load()? else {
+        return Ok(None);
+    };
+    for i in 0..j.entries.len() {
+        let e = &j.entries[i];
+        if e.state != EntryState::Pending {
+            continue;
+        }
+        let (state, error) = match act.priority(e.target.pid, e.target.created_filetime) {
+            Err(ActError::Gone) => (EntryState::TargetExited, None),
+            // Can't tell whether it was applied: keep pending, try again later.
+            Err(err) => (EntryState::Pending, Some(err.describe("recover"))),
+            Ok(p) if p == e.expected => (EntryState::Applied, None),
+            Ok(p) if p == e.before => (EntryState::Failed, Some("not applied before crash".into())),
+            Ok(_) => (
+                EntryState::Conflict,
+                Some("priority changed by someone else".into()),
+            ),
+        };
+        set(&mut j.entries[i], state, error);
+        store.save(&j)?;
+    }
+    Ok(Some(j))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreReport {
+    /// `None` = there was no session.
+    pub journal: Option<Journal>,
+    /// True when nothing is left open and the journal was removed.
+    pub closed: bool,
+}
+
+/// Recovers, then undoes applied entries in reverse order. Safe to repeat.
+pub fn restore<S: Store, A: Actuator>(
+    store: &mut S,
+    act: &mut A,
+) -> Result<RestoreReport, JournalError> {
+    let Some(mut j) = recover(store, act)? else {
+        return Ok(RestoreReport {
+            journal: None,
+            closed: true,
+        });
+    };
+    for i in (0..j.entries.len()).rev() {
+        let e = &j.entries[i];
+        if e.state != EntryState::Applied {
+            continue;
+        }
+        let (pid, ct, before, expected) = (
+            e.target.pid,
+            e.target.created_filetime,
+            e.before,
+            e.expected,
+        );
+        let (state, error) = match act.priority(pid, ct) {
+            Err(ActError::Gone) => (EntryState::TargetExited, None),
+            // Keep `applied` so a later restore retries.
+            Err(err) => (EntryState::Applied, Some(err.describe("read priority"))),
+            Ok(p) if p == before => (EntryState::Restored, None),
+            Ok(p) if p != expected => (
+                EntryState::Conflict,
+                Some("priority changed by someone else; left as is".into()),
+            ),
+            Ok(_) => match act.set_priority(pid, ct, before) {
+                Ok(()) => (EntryState::Restored, None),
+                Err(ActError::Gone) => (EntryState::TargetExited, None),
+                Err(err) => (EntryState::Applied, Some(err.describe("restore priority"))),
+            },
+        };
+        set(&mut j.entries[i], state, error);
+        store.save(&j)?;
+    }
+    let closed = !j.is_open();
+    if closed {
+        store.clear()?;
+    }
+    Ok(RestoreReport {
+        journal: Some(j),
+        closed,
+    })
+}
+
+// ---------- serialization (strict) ----------
+
+pub fn journal_to_json(j: &Journal) -> String {
+    let entries: Vec<Value> = j
+        .entries
+        .iter()
+        .map(|e| {
+            json!({
+                "seq": e.seq,
+                "rule_id": e.rule_id,
+                "action": e.action.as_str(),
+                "pid": e.target.pid,
+                // String: FILETIME exceeds 2^53.
+                "created_filetime": e.target.created_filetime.to_string(),
+                "name": e.target.name,
+                "path": e.target.path,
+                "before": e.before.as_str(),
+                "expected": e.expected.as_str(),
+                "state": e.state.as_str(),
+                "updated_at_unix_ms": e.updated_at_unix_ms,
+                "error": e.error,
+            })
+        })
+        .collect();
+    json!({
+        "version": j.version,
+        "session_id": j.session_id,
+        "started_at_unix_ms": j.started_at_unix_ms,
+        "entries": entries,
+    })
+    .to_string()
+}
+
+pub fn journal_from_json(s: &str) -> Result<Journal, JournalError> {
+    let bad = |m: &str| JournalError::Corrupt(m.to_string());
+    let v: Value = serde_json::from_str(s).map_err(|e| JournalError::Corrupt(e.to_string()))?;
+    let o = v.as_object().ok_or_else(|| bad("not an object"))?;
+    let version = u64_of(o, "version")?;
+    if version != JOURNAL_VERSION {
+        return Err(JournalError::UnsupportedVersion(version));
+    }
+    let entries = o
+        .get("entries")
+        .and_then(Value::as_array)
+        .ok_or_else(|| bad("missing entries"))?
+        .iter()
+        .map(entry_from)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Journal {
+        version,
+        session_id: str_of(o, "session_id")?,
+        started_at_unix_ms: u64_of(o, "started_at_unix_ms")?,
+        entries,
+    })
+}
+
+fn entry_from(v: &Value) -> Result<Entry, JournalError> {
+    let bad = |m: &str| JournalError::Corrupt(m.to_string());
+    let o = v.as_object().ok_or_else(|| bad("entry is not an object"))?;
+    let prio = |k: &str| {
+        str_of(o, k).and_then(|s| Priority::parse(&s).ok_or_else(|| bad("unknown priority")))
+    };
+    let action = match str_of(o, "action")?.as_str() {
+        "lower_priority" => Action::LowerPriority,
+        _ => return Err(bad("unknown action")),
+    };
+    let error = match o.get("error") {
+        Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        _ => return Err(bad("invalid error field")),
+    };
+    Ok(Entry {
+        seq: u32::try_from(u64_of(o, "seq")?).map_err(|_| bad("seq out of range"))?,
+        rule_id: str_of(o, "rule_id")?,
+        action,
+        target: Target {
+            pid: u32::try_from(u64_of(o, "pid")?).map_err(|_| bad("pid out of range"))?,
+            created_filetime: str_of(o, "created_filetime")?
+                .parse()
+                .map_err(|_| bad("invalid created_filetime"))?,
+            name: str_of(o, "name")?,
+            path: str_of(o, "path")?,
+        },
+        before: prio("before")?,
+        expected: prio("expected")?,
+        state: EntryState::parse(&str_of(o, "state")?).ok_or_else(|| bad("unknown state"))?,
+        updated_at_unix_ms: u64_of(o, "updated_at_unix_ms")?,
+        error,
+    })
+}
+
+fn u64_of(o: &Map<String, Value>, k: &str) -> Result<u64, JournalError> {
+    o.get(k)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| JournalError::Corrupt(format!("missing or invalid `{k}`")))
+}
+
+fn str_of(o: &Map<String, Value>, k: &str) -> Result<String, JournalError> {
+    o.get(k)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| JournalError::Corrupt(format!("missing or invalid `{k}`")))
+}
+
+// ---------- file storage ----------
+
+/// `journal.json` in a per-user directory (e.g. `%LOCALAPPDATA%\VibeBooster`).
+pub struct FileStore {
+    dir: PathBuf,
+}
+
+const MAX_JOURNAL_BYTES: u64 = 4 * 1024 * 1024;
+
+impl FileStore {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.dir.join("journal.json")
+    }
+
+    fn io(e: std::io::Error) -> JournalError {
+        JournalError::Io(e.kind().to_string())
+    }
+}
+
+impl Store for FileStore {
+    fn load(&mut self) -> Result<Option<Journal>, JournalError> {
+        let p = self.path();
+        match std::fs::metadata(&p) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(Self::io(e)),
+            Ok(m) if m.len() > MAX_JOURNAL_BYTES => {
+                return Err(JournalError::Corrupt("larger than 4 MiB".into()));
+            }
+            Ok(_) => {}
+        }
+        let text = std::fs::read_to_string(&p).map_err(Self::io)?;
+        journal_from_json(&text).map(Some)
+    }
+
+    fn save(&mut self, j: &Journal) -> Result<(), JournalError> {
+        use std::io::Write;
+        std::fs::create_dir_all(&self.dir).map_err(Self::io)?;
+        let tmp = self.dir.join("journal.json.tmp");
+        let mut f = std::fs::File::create(&tmp).map_err(Self::io)?;
+        f.write_all(journal_to_json(j).as_bytes())
+            .map_err(Self::io)?;
+        f.sync_all().map_err(Self::io)?;
+        drop(f);
+        // ponytail: std rename = MoveFileExW(REPLACE_EXISTING), atomic on NTFS but
+        // without MOVEFILE_WRITE_THROUGH; add it if crash tests on real disks demand.
+        std::fs::rename(&tmp, self.path()).map_err(Self::io)
+    }
+
+    fn clear(&mut self) -> Result<(), JournalError> {
+        match std::fs::remove_file(self.path()) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Self::io(e)),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Exclusive per-user session lock, released by the OS even if the process crashes.
+pub struct SessionLock {
+    _file: std::fs::File,
+}
+
+impl SessionLock {
+    pub fn acquire(dir: &Path) -> Result<Self, JournalError> {
+        std::fs::create_dir_all(dir).map_err(FileStore::io)?;
+        let mut o = std::fs::OpenOptions::new();
+        o.create(true).truncate(false).write(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            o.share_mode(0); // no other open allowed while held
+        }
+        // ponytail: non-Windows builds get no exclusivity; the product targets Windows.
+        o.open(dir.join("session.lock"))
+            .map(|f| Self { _file: f })
+            .map_err(|e| match e.raw_os_error() {
+                Some(32) => JournalError::Locked, // ERROR_SHARING_VIOLATION
+                _ => FileStore::io(e),
+            })
+    }
+}
