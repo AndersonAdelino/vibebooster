@@ -1,6 +1,6 @@
 # Threat model — VIB-8 (first real action)
 
-Status: **approved by the maintainer (2026-12-03)**, decisions in section 7. VIB-8a implemented as **experimental** in VIB-13 (T1, T2, T5, T8, T9, T14 controls and section 5 items 1–2, except the T12 VM test); section 5 item 3 and the independent review remain open. Written against the code merged from PRs #4 (planner), #5 (journal) and #6 (status). Risk class: **high** (GOVERNANCE: priority changes).
+Status: **approved by the maintainer (2026-12-03)**, decisions in section 7. VIB-8a implemented as **experimental** in VIB-13 (T1, T2, T5, T8, T9, T14 controls and section 5 items 1–2, except the T12 VM test); section 5 item 3 done for process kills on the CI runner (D6, `crates/core/tests/crash.rs`; hard power-off not possible there); item 4 done by the maintainer (one rule, Notepad, apply/status/restore). Still open: the independent review (D4), so the action stays out of releases (D7). Written against the code merged from PRs #4 (planner), #5 (journal) and #6 (status). Risk class: **high** (GOVERNANCE: priority changes).
 
 ## 1. Proposed scope
 
