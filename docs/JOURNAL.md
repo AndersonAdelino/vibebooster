@@ -59,10 +59,12 @@ Both commands exist only with the `experimental-actions` Cargo feature (off by d
 - `tests/journal.rs` (mocks): the list above plus tampered journals refused before any write, `apply` skipping any other transition, and the T9 report.
 - `tests/actuator.rs` (Windows, real API): runs only against a `ping 127.0.0.1` child **spawned by the test itself**. Lower and restore through the journal on disk; wrong creation time or path → `Gone` and nothing written; unexpected current priority → `Changed`; never above normal; exited child → `Gone`.
 - CLI unit tests: consent parsing and per-item asking (T8), flag exclusivity.
+- `tests/crash.rs` (Windows, real API, decision D6): 25 runs that kill a real process (`TerminateProcess`, no cleanup) at a random point during `apply`, and 25 during `restore`, each on 3 test-owned `ping` children. Random delays before every journal write and every process call spread the kills over every step. After each kill: the lock must be free, a fresh `restore` must close the session, and all 3 children must be back at `normal`. The test prints where each kill landed (real priorities + journal states) and fails if too few landed mid-way. Local run: kills landed at every transition, including after `SetPriorityClass` and before the outcome was saved, in both phases; all 50 recovered. CI keeps the distribution in the log ("Crash runs (evidence)").
 
 ## Not done
 
-- **Release blockers** (threat model, section 7): independent human review (D4, no reviewer named) and crash/power-off runs in a disposable VM (D5, no VM yet). Until both exist this is experimental only.
+- **Release blocker** (threat model, section 7): independent human review (D4, no reviewer named). Until then the action stays out of release builds (D7).
+- Hard power-off is not tested (cannot be simulated on the runner, D6). Process kills are.
 - Elevated-target denial (T12) is not tested: needs a VM. Children of a target that already exited are not found by the T9 report.
 - The interactive `boost --experimental` flow itself has no automated end-to-end test (needs a console); its parts are tested separately.
 - No history of closed sessions (B09 History).
