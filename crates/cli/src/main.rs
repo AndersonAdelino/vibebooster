@@ -1,6 +1,6 @@
-//! `vibebooster` CLI. `scan` and `boost --dry-run` exist; both are read-only.
+//! `vibebooster` CLI. `scan`, `boost --dry-run` and `status` exist; all are read-only.
 //!
-//! Exit codes: 0 success, 1 scan or rules failure, 2 usage error or command not implemented.
+//! Exit codes: 0 success, 1 scan, rules or journal failure, 2 usage error or not implemented.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -12,17 +12,19 @@ VibeBooster (pre-release). Nothing in this version changes your system.
 USAGE:
     vibebooster scan [--json] [--interval-ms <100..5000>]
     vibebooster boost --dry-run [--rules <file>] [--json] [--interval-ms <100..5000>]
+    vibebooster status [--json]
     vibebooster --help | --version
 
 COMMANDS:
     scan             Read memory, CPU, processes, services and protection verdicts.
     boost --dry-run  Show what enabled rules would do. Executes nothing.
+    status           Show whether a session is idle, active or needs recovery.
 
-Rules default to %LOCALAPPDATA%\\VibeBooster\\rules.toml (see rules/example.toml).
-status, boost (without --dry-run), restore and diagnose are not implemented yet.
+Data (rules.toml, journal.json) lives in %LOCALAPPDATA%\\VibeBooster (see rules/example.toml).
+boost (without --dry-run), restore and diagnose are not implemented yet.
 
 EXIT CODES:
-    0 success   1 scan or rules failure   2 usage error / not implemented";
+    0 success   1 scan, rules or journal failure   2 usage error / not implemented";
 
 const DEFAULT_INTERVAL_MS: u64 = 500;
 
@@ -54,7 +56,12 @@ fn main() -> ExitCode {
             Ok(_) => not_implemented("boost (without --dry-run)"),
             Err(e) => usage_error(&e),
         },
-        Some(cmd @ ("status" | "restore" | "diagnose")) => not_implemented(cmd),
+        Some("status") => match &args[1..] {
+            [] => run_status(false),
+            [j] if j == "--json" => run_status(true),
+            _ => usage_error("status accepts only --json"),
+        },
+        Some(cmd @ ("restore" | "diagnose")) => not_implemented(cmd),
         Some(other) => usage_error(&format!("unknown command '{other}'")),
     }
 }
@@ -99,16 +106,38 @@ fn parse_opts(args: &[String], boost: bool) -> Result<Opts, String> {
     Ok(o)
 }
 
+/// Per-user data directory (rules, journal, lock): `%LOCALAPPDATA%\VibeBooster`.
+fn data_dir() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("VibeBooster"))
+}
+
+fn run_status(json: bool) -> ExitCode {
+    let Some(dir) = data_dir() else {
+        eprintln!("vibebooster: LOCALAPPDATA is not set; cannot locate the journal.");
+        return ExitCode::from(1);
+    };
+    match vibebooster_core::status(&dir) {
+        Ok(s) if json => {
+            println!("{}", s.to_json());
+            ExitCode::SUCCESS
+        }
+        Ok(s) => {
+            print!("{}", human::render_status(&s));
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("vibebooster: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 /// Rules file to use and whether the user named it explicitly.
 fn rules_path(o: &Opts) -> Option<(PathBuf, bool)> {
     if let Some(p) = &o.rules {
         return Some((p.clone(), true));
     }
-    let base = std::env::var_os("LOCALAPPDATA")?;
-    Some((
-        PathBuf::from(base).join("VibeBooster").join("rules.toml"),
-        false,
-    ))
+    Some((data_dir()?.join("rules.toml"), false))
 }
 
 /// Reads and parses rules. A missing default file means "no rules", not an error.
@@ -194,6 +223,50 @@ fn run_dry_run(o: &Opts) -> ExitCode {
 mod human {
     use std::fmt::Write;
     use vibebooster_core::{Access, Decision, Plan, ProtectionSet, ServiceState, Skip, Snapshot};
+
+    pub fn render_status(s: &vibebooster_core::Status) -> String {
+        use vibebooster_core::SessionState;
+        let mut o = String::new();
+        let w = &mut o;
+        let state = match s.state {
+            SessionState::Idle => "idle (nothing to restore)",
+            SessionState::Active => "active (changes applied; restore would undo them)",
+            SessionState::RecoveryRequired => "RECOVERY REQUIRED (no new session until resolved)",
+        };
+        writeln!(w, "VibeBooster status\n").unwrap();
+        writeln!(w, "  Session   {state}").unwrap();
+        writeln!(w, "  Journal   {}", s.journal_path.display()).unwrap();
+        if let Some(j) = &s.journal {
+            let mut counts: Vec<(&str, usize)> = Vec::new();
+            for e in &j.entries {
+                match counts.iter_mut().find(|(k, _)| *k == e.state.as_str()) {
+                    Some((_, n)) => *n += 1,
+                    None => counts.push((e.state.as_str(), 1)),
+                }
+            }
+            let list: Vec<String> = counts.iter().map(|(k, n)| format!("{n} {k}")).collect();
+            writeln!(w, "  Session id {} ({})", j.session_id, list.join(", ")).unwrap();
+        }
+        if let Some(p) = &s.problem {
+            writeln!(w, "  Problem   {p}").unwrap();
+        }
+        writeln!(
+            w,
+            "  Lock      {}",
+            if s.lock_held {
+                "held by another VibeBooster process"
+            } else {
+                "free"
+            }
+        )
+        .unwrap();
+        writeln!(
+            w,
+            "\nThis version cannot start sessions: boost is dry-run only."
+        )
+        .unwrap();
+        o
+    }
 
     pub fn render_plan(
         p: &Plan,

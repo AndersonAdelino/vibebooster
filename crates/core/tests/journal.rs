@@ -339,3 +339,57 @@ fn file_store_and_lock() {
     assert!(!store.path().exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+fn temp_dir(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("vibebooster-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+#[test]
+fn status_reports_idle_active_and_recovery_without_writing() {
+    use vibebooster_core::{SessionState, status};
+    let dir = temp_dir("status");
+
+    // Missing directory: idle, and status must not create it.
+    let s = status(&dir).unwrap();
+    assert_eq!(s.state, SessionState::Idle);
+    assert!(!s.lock_held);
+    assert!(!dir.exists());
+
+    let (mut procs, mut store) = (Procs::new(&PIDS), FileStore::new(&dir));
+    let its = items();
+    apply(&[&its[0], &its[1]], &mut store, &mut procs).unwrap();
+    let s = status(&dir).unwrap();
+    assert_eq!(s.state, SessionState::Active);
+    assert!(
+        s.to_json().contains(r#""entries":{"applied":2}"#),
+        "{}",
+        s.to_json()
+    );
+    assert!(s.to_json().contains(r#""session":"active""#));
+
+    {
+        let _lock = SessionLock::acquire(&dir).unwrap();
+        #[cfg(windows)]
+        assert!(status(&dir).unwrap().lock_held);
+    }
+    assert!(!status(&dir).unwrap().lock_held);
+
+    // Interrupted session: a pending entry on disk.
+    let mut j = store.load().unwrap().unwrap();
+    j.entries[0].state = EntryState::Pending;
+    store.save(&j).unwrap();
+    let s = status(&dir).unwrap();
+    assert_eq!(s.state, SessionState::RecoveryRequired);
+    assert!(s.problem.unwrap().contains("pending"));
+
+    // Corrupt journal: reported, kept untouched.
+    std::fs::write(store.path(), "{oops").unwrap();
+    let s = status(&dir).unwrap();
+    assert_eq!(s.state, SessionState::RecoveryRequired);
+    assert!(s.problem.unwrap().contains("corrupt"));
+    assert_eq!(std::fs::read_to_string(store.path()).unwrap(), "{oops");
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

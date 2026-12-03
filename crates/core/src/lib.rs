@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 pub use journal::{
     ActError, Actuator, Entry, EntryState, FileStore, JOURNAL_VERSION, Journal, JournalError,
-    RestoreReport, SessionLock, Store, apply, journal_from_json, journal_to_json, recover, restore,
+    RestoreReport, SessionLock, SessionState, Status, Store, apply, journal_from_json,
+    journal_to_json, recover, restore, status,
 };
 pub use planner::{Decision, Plan, PlanItem, Skip, Target, plan, revalidate};
 #[cfg(windows)]
