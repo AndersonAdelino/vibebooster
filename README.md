@@ -31,6 +31,8 @@ VibeBooster é um utilitário desktop open source para Windows que reduz a compe
 | [docs/PROTECTION.md](docs/PROTECTION.md) | Protection Engine: regras fail-closed, árvore, PID reuse |
 | [docs/PLANNER.md](docs/PLANNER.md) | Regras TOML e `boost --dry-run` |
 | [docs/JOURNAL.md](docs/JOURNAL.md) | Journal write-ahead, recuperação, rollback e actuator Win32 |
+| [docs/RELEASE.md](docs/RELEASE.md) | Como gerar uma release (rascunho no GitHub, publicação manual) |
+| [CHANGELOG.md](CHANGELOG.md) | Mudanças por versão |
 | [docs/GUI.md](docs/GUI.md) | Janela (egui) e tray, somente leitura; custo de memória medido |
 | [docs/security/THREAT-MODEL-VIB-8.md](docs/security/THREAT-MODEL-VIB-8.md) | Threat model da primeira ação real (prioridade) |
 | [docs/LINEAR.md](docs/LINEAR.md) | Time, projeto e backlog sugeridos |

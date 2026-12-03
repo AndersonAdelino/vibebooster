@@ -1,0 +1,23 @@
+# Third-party licenses
+
+VibeBooster binaries include the crates below. Each license text is reproduced as found in the crates, grouped where the text is identical.
+
+## Overview
+
+{{#each overview}}
+- {{name}}: {{count}} crate(s)
+{{/each}}
+
+{{#each licenses}}
+## {{name}} ({{id}})
+
+Used by:
+{{#each used_by}}
+- {{crate.name}} {{crate.version}}{{#if crate.repository}} ({{crate.repository}}){{/if}}
+{{/each}}
+
+```text
+{{{text}}}
+```
+
+{{/each}}
