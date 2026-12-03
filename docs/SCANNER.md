@@ -1,7 +1,9 @@
 # Scanner (G1) — read-only
 
 `vibebooster scan [--json] [--interval-ms <100..5000>]` takes one snapshot and changes nothing.
-Exit codes: `0` success, `1` scan failed (process enumeration impossible or non-Windows OS), `2` usage error or command not implemented (`status`, `boost`, `restore`, `diagnose`).
+Exit codes: `0` success, `1` scan failed (process enumeration impossible or non-Windows OS), `2` usage error or command not available in this build.
+
+`vibebooster diagnose [--json]` runs the same scan and reports only counts and capabilities, for bug reports: processes readable/denied/exited, unknown fields among readable processes (e.g. private working set on builds without EX2), services reachable, protection policy inputs known, rules file state (missing/ok/error, counts), session state, whether the action is compiled in, and the scanner's own cost. It never includes process names, paths or the user name: the data directory is shown as `%LOCALAPPDATA%\VibeBooster` and that prefix is replaced in error texts. A unit test checks a fake process name, path and user name never appear.
 
 ## What it reads and how
 

@@ -7,6 +7,7 @@
 
 #[cfg(feature = "experimental-actions")]
 mod boost;
+mod diagnose;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -21,6 +22,7 @@ USAGE:
     vibebooster boost --experimental [--rules <file>] [--interval-ms <100..5000>]
     vibebooster restore
     vibebooster status [--json]
+    vibebooster diagnose [--json]
     vibebooster --help | --version
 
 COMMANDS:
@@ -31,12 +33,13 @@ COMMANDS:
                           only) and lowers the chosen processes to below normal.
     restore               Developer builds only. Undo the last boost. Safe to repeat.
     status                Show whether a session is idle, active or needs recovery.
+    diagnose              What VibeBooster can read on this machine, for bug reports.
+                          Counts only: no process names, paths or user name.
 
 Data (rules.toml, journal.json) lives in %LOCALAPPDATA%\\VibeBooster (see rules/example.toml).
-diagnose is not implemented yet.
 
 EXIT CODES:
-    0 success   1 scan, rules or journal failure   2 usage error / not implemented";
+    0 success   1 scan, rules or journal failure   2 usage error / not available in this build";
 
 const DEFAULT_INTERVAL_MS: u64 = 500;
 
@@ -88,14 +91,44 @@ fn main() -> ExitCode {
             [j] if j == "--json" => run_status(true),
             _ => usage_error("status accepts only --json"),
         },
-        Some(cmd @ "diagnose") => not_implemented(cmd),
+        Some("diagnose") => match &args[1..] {
+            [] => run_diagnose(false),
+            [j] if j == "--json" => run_diagnose(true),
+            _ => usage_error("diagnose accepts only --json"),
+        },
         Some(other) => usage_error(&format!("unknown command '{other}'")),
     }
 }
 
-fn not_implemented(what: &str) -> ExitCode {
-    eprintln!("vibebooster: '{what}' is not implemented yet.");
-    ExitCode::from(2)
+fn run_diagnose(json: bool) -> ExitCode {
+    use diagnose::RulesState;
+    let s = match scan(&parse_opts(&[], false).expect("defaults parse")) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let prot = vibebooster_core::protect(&s);
+    let dir = data_dir();
+    let rules = match &dir {
+        None => RulesState::NoDataDir,
+        Some(d) => {
+            let path = d.join("rules.toml");
+            match load_rules(&path, true) {
+                Ok(r) => RulesState::Ok(r),
+                Err(_) if !path.exists() => RulesState::Missing,
+                Err(e) => RulesState::Error(e),
+            }
+        }
+    };
+    let session = dir
+        .as_deref()
+        .and_then(|d| vibebooster_core::status(d).ok());
+    let v = diagnose::report(&s, &prot, &rules, session.as_ref(), dir.as_deref());
+    if json {
+        println!("{v}");
+    } else {
+        print!("{}", diagnose::render(&v));
+    }
+    ExitCode::SUCCESS
 }
 
 fn usage_error(msg: &str) -> ExitCode {

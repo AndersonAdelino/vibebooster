@@ -50,6 +50,7 @@ cargo deny check            # requer: cargo install cargo-deny --version 0.22.2 
 .\target\release\vibebooster.exe scan --json         # estruturado
 .\target\release\vibebooster.exe boost --dry-run     # plano, não executa
 .\target\release\vibebooster.exe status              # sessão: idle / active / recovery
+.\target\release\vibebooster.exe diagnose            # autodiagnóstico sem nomes nem caminhos
 # Build de desenvolvedor com a ação experimental (nunca em release):
 cargo build --release --features experimental-actions
 .\target\release\vibebooster.exe boost --experimental  # pergunta item a item
