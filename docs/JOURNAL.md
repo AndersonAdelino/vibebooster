@@ -45,7 +45,7 @@ Reads the journal without creating, locking or changing anything (a missing data
 
 Every call opens **one** handle (`PROCESS_QUERY_LIMITED_INFORMATION`, plus `PROCESS_SET_INFORMATION` only for writes) and, on that handle, checks creation time, not exited (`GetProcessTimes`) and full path (`QueryFullProcessImageNameW`, case-insensitive). Any mismatch is `Gone`. The open handle pins the process object, so a reused PID cannot be hit between check and write (T1/T2). Writes then check the current priority on the same handle (`Changed` if it is not the expected one) and call `SetPriorityClass`. It refuses any target priority above `normal`. Access denied (elevated, other user) is `Denied`: nothing changed, no retry with more rights.
 
-Children of a process at `below_normal` start at `below_normal` too (Windows rule). `Journal::inherited_low_priority(snapshot)` lists descendants of this session's targets started after the session began that still run below normal; `vibebooster restore` prints them and **does not change them** (decision D3).
+Children of a process at `below_normal` start at `below_normal` too (Windows rule). `Journal::inherited_low_priority(snapshot)` lists descendants of this session's targets started after the session began that still run below normal, also when the target itself already exited (found through its journal identity; PID reuse excluded); `vibebooster restore` prints them and **does not change them** (decision D3).
 
 ## CLI
 

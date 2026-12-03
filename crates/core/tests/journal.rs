@@ -386,6 +386,40 @@ fn reports_children_that_inherited_low_priority() {
     assert_eq!(pids, [3, 4]);
 }
 
+/// T9 after the lowered target exited: its children are still found through the
+/// journal identity, unless a newer holder of the PID was already running when
+/// the child started (PID reuse).
+#[test]
+fn reports_children_of_an_exited_target_but_not_after_pid_reuse() {
+    let (mut procs, mut store) = (Procs::new(&[1]), Mem::default());
+    let mut j = apply(&[&item(1)], &mut store, &mut procs).unwrap();
+    j.started_at_unix_ms = 1_655_526_400_001;
+    let a = common::A;
+    let low = |rows: &[common::Row]| {
+        let mut s = common::snapshot(rows);
+        for p in &mut s.processes {
+            p.details.priority = Some(Priority::BelowNormal);
+        }
+        s
+    };
+
+    // Target (PID 1) gone; its child and grandchild remain.
+    let s = low(&[
+        (3, 1, "late.exe", r"C:\l.exe", 1, 20_000, a),
+        (4, 3, "grand.exe", r"C:\g.exe", 1, 30_000, a),
+    ]);
+    let pids: Vec<u32> = j.inherited_low_priority(&s).iter().map(|p| p.pid).collect();
+    assert_eq!(pids, [3, 4]);
+
+    // PID 1 reused by a process started at 15_000: the child born at 20_000 is
+    // its child, not the target's.
+    let s = low(&[
+        (1, 0, "new.exe", r"C:\new.exe", 1, 15_000, a),
+        (3, 1, "late.exe", r"C:\l.exe", 1, 20_000, a),
+    ]);
+    assert!(j.inherited_low_priority(&s).is_empty());
+}
+
 #[test]
 fn json_round_trip_keeps_identity_exact() {
     let (mut procs, mut store) = (Procs::new(&PIDS), Mem::default());
