@@ -49,6 +49,8 @@ Children of a process at `below_normal` start at `below_normal` too (Windows rul
 
 ## CLI
 
+Both commands exist only with the `experimental-actions` Cargo feature (off by default). The default build, used for every release, links no write API; CI checks that `SetPriorityClass` is absent from it. In that build, `boost --experimental` and `restore` exit `2` with an explanation.
+
 - `vibebooster boost --experimental [--rules <file>]`: requires an interactive console (stdin and stdout are terminals); no `--yes`, no `--json`. Refuses if a session is open. Scans, plans, prints the warning (CPU only; children inherit; how to undo), asks `[y/N]` per proposal (only `y`/`yes` counts; EOF stops), then re-scans, re-protects and `revalidate`s each approved item before `apply` under `SessionLock`.
 - `vibebooster restore`: takes the lock, runs `restore`, prints each entry and the inherited-priority report. Exit `1` if something is still open (run again).
 

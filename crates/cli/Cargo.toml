@@ -1,6 +1,6 @@
 [package]
 name = "vibebooster"
-description = "VibeBooster command-line interface (read-only scan for now)."
+description = "VibeBooster command-line interface."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,6 +9,11 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# `boost --experimental` (lowers process priority). Off by default and in every
+# release build until the VIB-8 independent review exists (threat model, D4).
+experimental-actions = []
 
 [dependencies]
 vibebooster-core = { path = "../core" }
