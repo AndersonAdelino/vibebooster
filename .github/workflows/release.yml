@@ -6,6 +6,9 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Rehearsal: same build and packaging, uploads the zip as a workflow
+  # artifact, creates no release.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -27,11 +30,14 @@ jobs:
           persist-credentials: false
       - run: rustup show
 
-      - name: Tag matches the workspace version
+      - name: Version (tag must match Cargo.toml)
         shell: pwsh
         run: |
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          if ("v$v" -ne "${{ github.ref_name }}") { throw "tag ${{ github.ref_name }} != Cargo.toml version $v" }
+          if ("${{ github.event_name }}" -eq "push" -and "v$v" -ne "${{ github.ref_name }}") {
+            throw "tag ${{ github.ref_name }} != Cargo.toml version $v"
+          }
+          "VB_TAG=v$v" >> $env:GITHUB_ENV
 
       - run: cargo test --workspace --locked
       # Default features only: release builds never contain the action (threat model D7).
@@ -54,17 +60,30 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          $name = "vibebooster-${{ github.ref_name }}-x86_64-windows"
+          # Any failing command (including native ones like cargo) stops the job:
+          # a release must never ship without its license bundle or SBOM.
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $name = "vibebooster-$env:VB_TAG-x86_64-windows"
           $dir = "dist/$name"
           New-Item -ItemType Directory -Force $dir | Out-Null
           Copy-Item target/release/vibebooster.exe, target/release/vibebooster-gui.exe $dir
           Copy-Item README.md, LICENSE, CHANGELOG.md, THIRD_PARTY_NOTICES.md $dir
           New-Item -ItemType Directory -Force "$dir/rules" | Out-Null
           Copy-Item rules/example.toml "$dir/rules/"
+          # cargo-about reads metadata for every platform offline; fetch the
+          # locked crates first (crates.io only), then generate with --frozen.
+          cargo fetch --locked
           cargo about generate --frozen --fail -o "$dir/THIRD_PARTY_LICENSES.md" about.hbs
           cargo cyclonedx --format json --target x86_64-pc-windows-msvc
           New-Item -ItemType Directory -Force "$dir/sbom" | Out-Null
           Get-ChildItem crates -Recurse -Filter '*.cdx.json' | Copy-Item -Destination "$dir/sbom/"
+          $required = 'vibebooster.exe', 'vibebooster-gui.exe', 'README.md', 'LICENSE', 'CHANGELOG.md',
+            'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES.md', 'rules/example.toml',
+            'sbom/vibebooster.cdx.json', 'sbom/vibebooster-gui.cdx.json', 'sbom/vibebooster-core.cdx.json'
+          foreach ($f in $required) {
+            if (-not (Test-Path "$dir/$f") -or (Get-Item "$dir/$f").Length -eq 0) { throw "missing or empty: $f" }
+          }
           Compress-Archive -Path "$dir/*" -DestinationPath "dist/$name.zip"
           Push-Location dist
           $files = @("$name.zip") + (Get-ChildItem "$name" -File | ForEach-Object { "$name/$($_.Name)" })
@@ -72,12 +91,24 @@ jobs:
           Pop-Location
           Get-Content dist/SHA256SUMS.txt
 
+      - name: Rehearsal artifact
+        if: github.event_name == 'workflow_dispatch'
+        # actions/upload-artifact v7.0.2, pinned by commit SHA.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-rehearsal
+          path: dist/*.zip
+          retention-days: 3
+
       - name: Create draft pre-release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $name = "vibebooster-${{ github.ref_name }}-x86_64-windows"
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $name = "vibebooster-$env:VB_TAG-x86_64-windows"
           gh release create "${{ github.ref_name }}" "dist/$name.zip" dist/SHA256SUMS.txt `
             --draft --prerelease --verify-tag `
             --title "VibeBooster ${{ github.ref_name }} (pre-release, read-only)" `

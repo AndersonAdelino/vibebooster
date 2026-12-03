@@ -16,6 +16,8 @@ Release and publication are human decisions (GOVERNANCE). The workflow only prep
    - creates a **draft pre-release** with the zip and checksums. Token permission `contents: write` only in this job.
 4. Maintainer downloads the draft, checks it (below) and clicks *Publish*.
 
+Rehearsal: run the workflow manually (`gh workflow run release.yml --ref <branch>`). Same build and packaging, the zip is kept 3 days as a workflow artifact, no release is created. Packaging stops on any failing command and checks that every required file exists and is non-empty before zipping.
+
 ## Checks before publishing (COMPLIANCE)
 
 - `SHA256SUMS.txt` matches the downloaded zip: `Get-FileHash <zip> -Algorithm SHA256`.
