@@ -66,10 +66,11 @@ fn collect() -> Result<Data, String> {
         None => Ok(vec![]),
     };
     let plan = vibebooster_core::plan(&snapshot, &protection, rules.as_deref().unwrap_or(&[]));
+    let session = dir
+        .as_deref()
+        .and_then(|d| vibebooster_core::status(d).ok());
     Ok(Data {
-        session: dir
-            .as_deref()
-            .and_then(|d| vibebooster_core::status(d).ok()),
+        session,
         rules: rules.map(|r| r.len()),
         snapshot,
         protection,
@@ -173,8 +174,14 @@ impl eframe::App for App {
         if visible && self.last_scan.is_none_or(|t| t.elapsed() >= REFRESH) {
             self.start_scan(ctx);
         }
-        if visible {
-            ctx.request_repaint_after(Duration::from_secs(1));
+        // Wake only for the next scan; scan results wake us themselves.
+        if visible && let Some(t) = self.last_scan {
+            // Never below 0.5 s: a near-zero request repaints at frame rate.
+            ctx.request_repaint_after(
+                REFRESH
+                    .saturating_sub(t.elapsed())
+                    .max(Duration::from_millis(500)),
+            );
         }
     }
 
@@ -187,8 +194,10 @@ impl eframe::App for App {
                     if ui.button("Refresh").clicked() {
                         self.start_scan(ui.ctx());
                     }
+                    // Static text, not a spinner: an animation repaints at full
+                    // frame rate for the whole scan.
                     if self.worker.is_some() {
-                        ui.spinner();
+                        ui.weak("scanning…");
                     }
                     if self.has_tray() {
                         ui.checkbox(&mut self.to_tray_on_minimize, "Minimize to tray");

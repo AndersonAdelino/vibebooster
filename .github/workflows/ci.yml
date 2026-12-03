@@ -38,11 +38,14 @@ jobs:
       - name: Release build has no actions
         shell: pwsh
         run: |
-          $hits = Select-String -Path target/release/vibebooster.exe -Pattern 'SetPriorityClass' -SimpleMatch -Quiet
-          if ($hits) { throw 'SetPriorityClass found in the default build' }
+          foreach ($exe in 'vibebooster.exe', 'vibebooster-gui.exe') {
+            if (Select-String -Path "target/release/$exe" -Pattern 'SetPriorityClass' -SimpleMatch -Quiet) {
+              throw "SetPriorityClass found in $exe (default build)"
+            }
+          }
       - name: Binary size
         shell: pwsh
-        run: (Get-Item target/release/vibebooster.exe).Length
+        run: Get-Item target/release/*.exe | Format-Table Name, Length
 
   deny:
     name: cargo-deny (licenses, advisories, bans, sources)
