@@ -13,4 +13,11 @@ Sem datas inventadas. Avançar por gates, não por quantidade de features.
 | G6 | Memory Watchdog e benchmark | Alertas de órfãos, pressão real, cinco repetições por cenário e publicação dos resultados |
 | G7 | v0.1 experimental pública | CI, licença/SBOM, segurança, rollback, checksums; assinatura para distribuição privilegiada |
 
+## Escopo da v0.1 (decisão do mantenedor, 2026-12-03)
+
+- **Entra:** scanner, proteção, dry-run, status, `diagnose`, GUI egui + tray, benchmark, pacote de release (SBOM, SHA-256, changelog).
+- **Pré-release sem ação:** `boost --experimental`/`restore` só em build de desenvolvedor (feature `experimental-actions`) até existir revisor independente (D4/D7 no threat model VIB-8).
+- **Fica para depois:** serviços + helper elevado (VIB-14), Memory Watchdog (VIB-11), EcoQoS, encerramento gracioso, perfis.
+- Testes de crash: runner Windows do GitHub como VM descartável (D6).
+
 Backlog futuro: perfis especializados, ETW se necessário, integração CLI com Orca/Forja, suporte WSL/Docker mediante detecção confiável (não parar ambientes ativos), migração Direct2D apenas se benchmark justificar. Não criar plugin system, cloud ou IA.

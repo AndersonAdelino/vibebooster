@@ -82,6 +82,13 @@ Recorded 2026-12-03: the maintainer accepted every recommendation below.
 | D4 | Who does the independent review (GOVERNANCE requires a human other than the author) | Maintainer names a reviewer; without one, 8a can merge only as experimental and never ships in a release | **Accepted, no reviewer named yet**: 8a may merge as experimental only; it is excluded from any release until a named human reviews PR #5 and the 8a PR |
 | D5 | Where the crash/VM tests run (disposable VM availability) | Maintainer provides or approves a VM; CI runner covers items 1–2 | **Accepted, no VM provided yet**: items 1–2 run on CI/locally against a test-owned child process; item 3 (VM crash runs) stays open and blocks release |
 
+### Later decisions (2026-12-03, v0.1 planning)
+
+| # | Decision | Outcome |
+|---|---|---|
+| D6 | D5 alternative: use the GitHub-hosted Windows runner (a fresh VM destroyed after each job) as the disposable VM for the kill-at-random-points runs | **Approved.** Hard power-off cannot be simulated there; it stays a documented limitation |
+| D7 | Release without a named independent reviewer | **Pre-release only, without the action**: the action is behind the `experimental-actions` Cargo feature, off by default; release builds contain no write API (checked in CI) |
+
 ## References
 
 - SetPriorityClass (requires `PROCESS_SET_INFORMATION`): https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-setpriorityclass

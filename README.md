@@ -4,7 +4,7 @@
 
 VibeBooster é um utilitário desktop open source para Windows que reduz a competição por RAM, CPU e disco durante sessões de desenvolvimento com agentes de IA. Ele protege IDEs, terminais, processos relacionados e serviços essenciais enquanto aplica otimizações explicitamente autorizadas.
 
-> Status: G2 em andamento. Existem scanner somente leitura, Protection Engine, `boost --dry-run` (só mostra o plano) e, **experimental**, `boost --experimental` (baixa a prioridade de processos escolhidos, com confirmação por item) + `restore`. A ação experimental não teve revisão independente nem testes de crash em VM e fica fora de qualquer release. Nenhum ganho foi medido.
+> Status: G2 em andamento. Existem scanner somente leitura, Protection Engine, `boost --dry-run` (só mostra o plano) e, **só em build de desenvolvedor** (`--features experimental-actions`), `boost --experimental` (baixa a prioridade de processos escolhidos, com confirmação por item) + `restore`. O build padrão e as pré-releases **não contêm nenhuma API de escrita** (o CI confere). A ação ainda não teve revisão independente. Nenhum ganho foi medido.
 
 ## Objetivos
 
@@ -38,7 +38,7 @@ VibeBooster é um utilitário desktop open source para Windows que reduz a compe
 
 ## Desenvolvimento
 
-Windows 11 x64 prioritário, Rust 1.100.1 (fixado em `rust-toolchain.toml`) com target MSVC; Windows 10 22H2 apenas compatibilidade de melhor esforço. Estado atual: `scan`, `boost --dry-run` e `status` são somente leitura; a única ação é `boost --experimental` (prioridade normal para abaixo do normal, só após confirmação por item, desfeita com `restore`). Detalhes em [docs/SCANNER.md](docs/SCANNER.md), [docs/PROTECTION.md](docs/PROTECTION.md) e [docs/PLANNER.md](docs/PLANNER.md).
+Windows 11 x64 prioritário, Rust 1.100.1 (fixado em `rust-toolchain.toml`) com target MSVC; Windows 10 22H2 apenas compatibilidade de melhor esforço. Estado atual: `scan`, `boost --dry-run` e `status` são somente leitura; a única ação é `boost --experimental` (prioridade normal para abaixo do normal, só após confirmação por item, desfeita com `restore`), presente apenas com `--features experimental-actions`. Detalhes em [docs/SCANNER.md](docs/SCANNER.md), [docs/PROTECTION.md](docs/PROTECTION.md) e [docs/PLANNER.md](docs/PLANNER.md).
 
 ```powershell
 cargo fmt --all -- --check
@@ -50,7 +50,9 @@ cargo deny check            # requer: cargo install cargo-deny --version 0.22.2 
 .\target\release\vibebooster.exe scan --json         # estruturado
 .\target\release\vibebooster.exe boost --dry-run     # plano, não executa
 .\target\release\vibebooster.exe status              # sessão: idle / active / recovery
-.\target\release\vibebooster.exe boost --experimental  # EXPERIMENTAL: pergunta item a item
+# Build de desenvolvedor com a ação experimental (nunca em release):
+cargo build --release --features experimental-actions
+.\target\release\vibebooster.exe boost --experimental  # pergunta item a item
 .\target\release\vibebooster.exe restore             # desfaz o último boost
 ```
 
