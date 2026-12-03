@@ -1,0 +1,24 @@
+[package]
+name = "vibebooster-core"
+description = "Read-only system scanner for VibeBooster."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Read-only APIs only. Adding a feature here needs review (see COMPLIANCE.md).
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "=0.101.0"
+features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Services",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+]

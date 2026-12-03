@@ -1,0 +1,14 @@
+[package]
+name = "vibebooster"
+description = "VibeBooster command-line interface (read-only scan for now)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+vibebooster-core = { path = "../core" }

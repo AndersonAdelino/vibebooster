@@ -1,0 +1,23 @@
+# cargo-deny policy (COMPLIANCE.md). Widening any allowlist needs maintainer review.
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+all-features = true
+
+[advisories]
+# Defaults: deny known vulnerabilities, unmaintained and yanked crates.
+
+[licenses]
+# Only what the current tree needs. Add others from COMPLIANCE.md's permissive list
+# when a reviewed dependency requires it.
+allow = ["MIT", "Apache-2.0"]
+confidence-threshold = 0.93
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+# Workspace path deps are unversioned; all workspace crates are publish = false.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

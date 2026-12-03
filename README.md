@@ -4,7 +4,7 @@
 
 VibeBooster é um utilitário desktop open source para Windows que reduz a competição por RAM, CPU e disco durante sessões de desenvolvimento com agentes de IA. Ele protege IDEs, terminais, processos relacionados e serviços essenciais enquanto aplica otimizações explicitamente autorizadas.
 
-> Status: pré-implementação. Este repositório começa pela especificação e pelas regras de segurança; ainda não há executável nem ganhos medidos.
+> Status: G1 em andamento. Existe apenas um scanner somente leitura; não há booster, ações ou ganhos medidos.
 
 ## Objetivos
 
@@ -27,13 +27,24 @@ VibeBooster é um utilitário desktop open source para Windows que reduz a compe
 | [SECURITY.md](SECURITY.md) | Modelo de ameaça e divulgação de vulnerabilidades |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Fluxo de contribuição |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Entregas e gates |
+| [docs/SCANNER.md](docs/SCANNER.md) | Scanner G1: APIs, unknown, limites, benchmark |
 | [docs/LINEAR.md](docs/LINEAR.md) | Time, projeto e backlog sugeridos |
 | [docs/SETUP.md](docs/SETUP.md) | Publicação inicial e configuração do Linear |
 | [PROMPT-INICIAL.md](PROMPT-INICIAL.md) | Prompt de kickoff para agente |
 
-## Desenvolvimento (após implementação)
+## Desenvolvimento
 
-Windows 11 x64 prioritário, Rust stable com target MSVC; Windows 10 22H2 apenas compatibilidade de melhor esforço e sem recomendação de uso de SO sem suporte de segurança. Requisitos e comandos deverão ser confirmados no primeiro PR. A primeira entrega é um scanner somente leitura e testes, não um booster ativo.
+Windows 11 x64 prioritário, Rust 1.100.1 (fixado em `rust-toolchain.toml`) com target MSVC; Windows 10 22H2 apenas compatibilidade de melhor esforço. Estado atual: **somente scanner de leitura** (`vibebooster scan`); nenhuma ação de otimização existe. Detalhes, limites e benchmark em [docs/SCANNER.md](docs/SCANNER.md).
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --release
+cargo deny check            # requer: cargo install cargo-deny --version 0.22.2 --locked
+.	argeteleaseibebooster.exe scan          # legível
+.	argeteleaseibebooster.exe scan --json   # estruturado
+```
 
 ## Licença
 
