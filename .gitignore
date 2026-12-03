@@ -11,3 +11,7 @@
 *.pem
 /local-state/
 /benchmarks/raw/
+
+# Release packaging outputs (generated)
+/dist/
+*.cdx.json

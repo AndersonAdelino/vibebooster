@@ -74,7 +74,7 @@ Generated with `scripts/third_party.py` from `cargo metadata` (normal dependenci
 
 New licenses in this set, approved by the maintainer on 2026-12-03: **Zlib**, **ISC**, **Unicode-3.0**. Dual/multi-licensed crates are used under MIT or Apache-2.0 where offered. No fonts are bundled (Windows' own fonts are loaded at runtime).
 
-**Not done yet (release blocker, G7):** a notice bundle with each crate's own copyright line and license file. The table below identifies every crate and its license; the bundle will be generated in the release workflow.
+Each release zip also contains `THIRD_PARTY_LICENSES.md`, generated offline by cargo-about 0.9.3 (`about.toml`, `about.hbs`) with the full license text of every crate, and CycloneDX SBOMs under `sbom/` (cargo-cyclonedx 0.5.10). See docs/RELEASE.md.
 #### (106 crates)
 
 | Crate | Version | License (SPDX) | Source |
@@ -187,4 +187,4 @@ New licenses in this set, approved by the maintainer on 2026-12-03: **Zlib**, **
 | zmij | 1.0.23 | MIT | https://github.com/dtolnay/zmij |
 
 
-Development tools (not distributed): cargo-deny 0.22.2 (MIT OR Apache-2.0). CI uses `actions/checkout` (MIT) pinned by commit SHA. See COMPLIANCE.md and `deny.toml`.
+Development tools (not distributed): cargo-deny 0.22.2 (MIT OR Apache-2.0), cargo-about 0.9.3 (MIT OR Apache-2.0), cargo-cyclonedx 0.5.10 (Apache-2.0). CI uses `actions/checkout` (MIT) pinned by commit SHA. See COMPLIANCE.md and `deny.toml`.
