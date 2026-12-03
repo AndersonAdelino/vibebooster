@@ -36,15 +36,24 @@ impl Procs {
 }
 
 impl Actuator for Procs {
-    fn priority(&mut self, pid: u32, ct: u64) -> Result<Priority, ActError> {
-        self.prio.get(&(pid, ct)).copied().ok_or(ActError::Gone)
+    fn priority(&mut self, t: &Target) -> Result<Priority, ActError> {
+        self.prio
+            .get(&(t.pid, t.created_filetime))
+            .copied()
+            .ok_or(ActError::Gone)
     }
-    fn set_priority(&mut self, pid: u32, ct: u64, p: Priority) -> Result<(), ActError> {
+    fn set_priority(&mut self, t: &Target, from: Priority, to: Priority) -> Result<(), ActError> {
         if self.deny_writes {
             return Err(ActError::Denied);
         }
-        let slot = self.prio.get_mut(&(pid, ct)).ok_or(ActError::Gone)?;
-        *slot = p;
+        let slot = self
+            .prio
+            .get_mut(&(t.pid, t.created_filetime))
+            .ok_or(ActError::Gone)?;
+        if *slot != from {
+            return Err(ActError::Changed);
+        }
+        *slot = to;
         self.writes += 1;
         Ok(())
     }
@@ -302,6 +311,79 @@ fn corrupt_or_unknown_journal_is_refused_and_kept() {
         Err(JournalError::UnsupportedVersion(2))
     );
     assert_eq!(procs.writes, 0);
+}
+
+/// T5: a hand-edited journal can only ask restore to set `normal` on an
+/// absolute path; anything else is refused before any process is touched.
+#[test]
+fn tampered_journal_entries_are_refused() {
+    let (mut procs, mut store) = (Procs::new(&PIDS), Mem::default());
+    let its = items();
+    apply(&[&its[0]], &mut store, &mut procs).unwrap();
+    let good = store.data.clone().unwrap();
+    procs.put(10, Priority::High); // so a tampered restore would be visible
+    let writes = procs.writes;
+    for (from, to) in [
+        (r#""before":"normal""#, r#""before":"high""#),
+        (r#""before":"normal""#, r#""before":"realtime""#),
+        (r#""expected":"below_normal""#, r#""expected":"high""#),
+        (r#""path":"C:\\app.exe""#, r#""path":"app.exe""#),
+    ] {
+        assert!(good.contains(from), "{from} not in {good}");
+        let mut s = Mem {
+            data: Some(good.replace(from, to)),
+            ..Default::default()
+        };
+        assert!(
+            matches!(restore(&mut s, &mut procs), Err(JournalError::Corrupt(_))),
+            "{to}"
+        );
+    }
+    assert_eq!(procs.writes, writes);
+    assert_eq!(procs.get(10), Some(Priority::High));
+}
+
+#[test]
+fn apply_skips_any_transition_other_than_normal_to_below_normal() {
+    let (mut procs, mut store) = (Procs::new(&PIDS), Mem::default());
+    let mut it = item(10);
+    it.decision = Decision::Propose {
+        from: Priority::Normal,
+        to: Priority::Idle,
+    };
+    let j = apply(&[&it], &mut store, &mut procs).unwrap();
+    assert!(j.entries.is_empty());
+    assert_eq!(procs.writes, 0);
+    assert!(store.data.is_none());
+}
+
+mod common;
+
+/// T9: descendants started during the session that still run below normal are
+/// reported; older, normal or unrelated processes are not.
+#[test]
+fn reports_children_that_inherited_low_priority() {
+    let (mut procs, mut store) = (Procs::new(&[1]), Mem::default());
+    let mut j = apply(&[&item(1)], &mut store, &mut procs).unwrap();
+    // Session start = T0 + 10_000 FILETIME ticks (1 ms after T0).
+    j.started_at_unix_ms = 1_655_526_400_001;
+
+    let a = common::A;
+    let mut s = common::snapshot(&[
+        (1, 0, "app.exe", r"C:\app.exe", 1, 1, a),
+        (2, 1, "early.exe", r"C:\e.exe", 1, 5_000, a), // before the session
+        (3, 1, "late.exe", r"C:\l.exe", 1, 20_000, a),
+        (4, 3, "grand.exe", r"C:\g.exe", 1, 30_000, a),
+        (5, 1, "normal.exe", r"C:\n.exe", 1, 20_001, a),
+        (6, 99, "other.exe", r"C:\o.exe", 1, 20_000, a),
+    ]);
+    for p in &mut s.processes {
+        if p.pid != 1 && p.pid != 5 {
+            p.details.priority = Some(Priority::BelowNormal);
+        }
+    }
+    let pids: Vec<u32> = j.inherited_low_priority(&s).iter().map(|p| p.pid).collect();
+    assert_eq!(pids, [3, 4]);
 }
 
 #[test]

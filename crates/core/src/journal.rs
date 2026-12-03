@@ -9,8 +9,10 @@
 //! This module has no Windows calls. Effects go through [`Actuator`]; only test
 //! implementations exist until the Win32 actuator passes security review (VIB-8).
 
-use crate::{Action, Decision, PlanItem, Priority, Target};
+use crate::protection::valid_parent;
+use crate::{Action, Decision, PlanItem, Priority, Process, Snapshot, Target};
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub const JOURNAL_VERSION: u64 = 1;
@@ -87,6 +89,50 @@ impl Journal {
     pub fn is_open(&self) -> bool {
         self.entries.iter().any(|e| e.state.is_open())
     }
+
+    /// Threat model T9. Windows gives a child of an IDLE / BELOW_NORMAL process
+    /// that class, and restore only knows the targets it lowered. Lists running
+    /// descendants of this session's targets, started after the session began
+    /// (or with unknown start), that still run below normal. Report only: they
+    /// may have been lowered on purpose, so nothing here changes them.
+    // ponytail: children of a target that already exited lose their tree link
+    // and are not found; add when a real case shows up.
+    pub fn inherited_low_priority<'s>(&self, s: &'s Snapshot) -> Vec<&'s Process> {
+        const UNIX_EPOCH_FILETIME: u64 = 116_444_736_000_000_000;
+        let start = self.started_at_unix_ms * 10_000 + UNIX_EPOCH_FILETIME;
+        let is_target = |p: &Process| {
+            self.entries.iter().any(|e| {
+                e.target.pid == p.pid
+                    && p.details.created_filetime == Some(e.target.created_filetime)
+            })
+        };
+        let mut frontier: Vec<&Process> = s.processes.iter().filter(|p| is_target(p)).collect();
+        let mut seen: HashSet<(u32, Option<u64>)> = frontier
+            .iter()
+            .map(|p| (p.pid, p.details.created_filetime))
+            .collect();
+        let mut out = Vec::new();
+        while let Some(parent) = frontier.pop() {
+            for c in &s.processes {
+                if c.parent_pid != parent.pid
+                    || !valid_parent(parent, c)
+                    || !seen.insert((c.pid, c.details.created_filetime))
+                {
+                    continue;
+                }
+                frontier.push(c);
+                let low = matches!(
+                    c.details.priority,
+                    Some(Priority::BelowNormal | Priority::Idle)
+                );
+                if low && c.details.created_filetime.is_none_or(|t| t >= start) {
+                    out.push(c);
+                }
+            }
+        }
+        out.sort_by_key(|p| p.pid);
+        out
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +166,8 @@ pub enum ActError {
     /// No process with this PID + creation time.
     Gone,
     Denied,
+    /// The current priority was not the one the caller expected; nothing written.
+    Changed,
     Other(u32),
 }
 
@@ -128,20 +176,24 @@ impl ActError {
         match self {
             Self::Gone => format!("{what}: target exited"),
             Self::Denied => format!("{what}: access denied"),
+            Self::Changed => format!("{what}: priority changed by someone else; left as is"),
             Self::Other(c) => format!("{what} failed (Win32 error {c})"),
         }
     }
 }
 
-/// The only way this module touches a process. Implementations must check
-/// that `pid` still has `created_filetime` before reading or writing.
+/// The only way this module touches a process. Implementations must verify the
+/// whole identity (PID, creation time and path) on the same handle they read or
+/// write through, and return `Gone` on any mismatch.
 pub trait Actuator {
-    fn priority(&mut self, pid: u32, created_filetime: u64) -> Result<Priority, ActError>;
+    fn priority(&mut self, target: &Target) -> Result<Priority, ActError>;
+    /// Sets `to` only if the priority is still `from` (checked on the same
+    /// handle as the write), otherwise `Changed`.
     fn set_priority(
         &mut self,
-        pid: u32,
-        created_filetime: u64,
-        p: Priority,
+        target: &Target,
+        from: Priority,
+        to: Priority,
     ) -> Result<(), ActError>;
 }
 
@@ -184,6 +236,10 @@ pub fn apply<S: Store, A: Actuator>(
         let (Decision::Propose { from, to }, Some(target)) = (&item.decision, &item.target) else {
             continue;
         };
+        // Never write an entry that `journal_from_json` would reject (T5).
+        if !allowed(*from, *to) {
+            continue;
+        }
         let i = j.entries.len();
         j.entries.push(Entry {
             seq: i as u32,
@@ -198,17 +254,17 @@ pub fn apply<S: Store, A: Actuator>(
         });
         store.save(&j)?; // intent is durable before the action
 
-        let (pid, ct) = (target.pid, target.created_filetime);
-        let (state, error) = match act.priority(pid, ct) {
+        let (state, error) = match act.priority(target) {
             Err(ActError::Gone) => (EntryState::TargetExited, None),
             Err(e) => (EntryState::Failed, Some(e.describe("read priority"))),
             Ok(cur) if cur != *from => (
                 EntryState::Conflict,
                 Some("priority changed before apply".into()),
             ),
-            Ok(_) => match act.set_priority(pid, ct, *to) {
+            Ok(_) => match act.set_priority(target, *from, *to) {
                 Ok(()) => (EntryState::Applied, None),
                 Err(ActError::Gone) => (EntryState::TargetExited, None),
+                Err(e @ ActError::Changed) => (EntryState::Conflict, Some(e.describe("apply"))),
                 Err(e) => (EntryState::Failed, Some(e.describe("set priority"))),
             },
         };
@@ -240,7 +296,7 @@ pub fn recover<S: Store, A: Actuator>(
         if e.state != EntryState::Pending {
             continue;
         }
-        let (state, error) = match act.priority(e.target.pid, e.target.created_filetime) {
+        let (state, error) = match act.priority(&e.target) {
             Err(ActError::Gone) => (EntryState::TargetExited, None),
             // Can't tell whether it was applied: keep pending, try again later.
             Err(err) => (EntryState::Pending, Some(err.describe("recover"))),
@@ -281,13 +337,8 @@ pub fn restore<S: Store, A: Actuator>(
         if e.state != EntryState::Applied {
             continue;
         }
-        let (pid, ct, before, expected) = (
-            e.target.pid,
-            e.target.created_filetime,
-            e.before,
-            e.expected,
-        );
-        let (state, error) = match act.priority(pid, ct) {
+        let (t, before, expected) = (e.target.clone(), e.before, e.expected);
+        let (state, error) = match act.priority(&t) {
             Err(ActError::Gone) => (EntryState::TargetExited, None),
             // Keep `applied` so a later restore retries.
             Err(err) => (EntryState::Applied, Some(err.describe("read priority"))),
@@ -296,9 +347,10 @@ pub fn restore<S: Store, A: Actuator>(
                 EntryState::Conflict,
                 Some("priority changed by someone else; left as is".into()),
             ),
-            Ok(_) => match act.set_priority(pid, ct, before) {
+            Ok(_) => match act.set_priority(&t, expected, before) {
                 Ok(()) => (EntryState::Restored, None),
                 Err(ActError::Gone) => (EntryState::TargetExited, None),
+                Err(e @ ActError::Changed) => (EntryState::Conflict, Some(e.describe("restore"))),
                 Err(err) => (EntryState::Applied, Some(err.describe("restore priority"))),
             },
         };
@@ -386,6 +438,16 @@ fn entry_from(v: &Value) -> Result<Entry, JournalError> {
         Some(Value::String(s)) => Some(s.clone()),
         _ => return Err(bad("invalid error field")),
     };
+    // T5: the journal is same-user writable. Accept only the one transition
+    // VibeBooster can write, so a tampered entry can never make restore set
+    // anything other than `normal`.
+    if !allowed(prio("before")?, prio("expected")?) {
+        return Err(bad("entry is not normal -> below_normal"));
+    }
+    let path = str_of(o, "path")?;
+    if !is_absolute_win_path(&path) {
+        return Err(bad("target path is not absolute"));
+    }
     Ok(Entry {
         seq: u32::try_from(u64_of(o, "seq")?).map_err(|_| bad("seq out of range"))?,
         rule_id: str_of(o, "rule_id")?,
@@ -396,7 +458,7 @@ fn entry_from(v: &Value) -> Result<Entry, JournalError> {
                 .parse()
                 .map_err(|_| bad("invalid created_filetime"))?,
             name: str_of(o, "name")?,
-            path: str_of(o, "path")?,
+            path,
         },
         before: prio("before")?,
         expected: prio("expected")?,
@@ -404,6 +466,16 @@ fn entry_from(v: &Value) -> Result<Entry, JournalError> {
         updated_at_unix_ms: u64_of(o, "updated_at_unix_ms")?,
         error,
     })
+}
+
+/// The only transition VibeBooster performs, so the only one restore can undo.
+fn allowed(before: Priority, expected: Priority) -> bool {
+    (before, expected) == (Priority::Normal, Priority::BelowNormal)
+}
+
+fn is_absolute_win_path(p: &str) -> bool {
+    let b = p.as_bytes();
+    b.len() > 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":\\"
 }
 
 fn u64_of(o: &Map<String, Value>, k: &str) -> Result<u64, JournalError> {

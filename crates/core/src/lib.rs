@@ -21,7 +21,7 @@ pub use journal::{
 };
 pub use planner::{Decision, Plan, PlanItem, Skip, Target, plan, revalidate};
 #[cfg(windows)]
-pub use platform::Win32Source;
+pub use platform::{Win32Actuator, Win32Source};
 pub use protection::{Category, ProtectionSet, Reason, Verdict, protect};
 pub use rules::{Action, RULES_SCHEMA_VERSION, Rule, RulesError, parse_rules};
 

@@ -4,7 +4,7 @@
 
 VibeBooster é um utilitário desktop open source para Windows que reduz a competição por RAM, CPU e disco durante sessões de desenvolvimento com agentes de IA. Ele protege IDEs, terminais, processos relacionados e serviços essenciais enquanto aplica otimizações explicitamente autorizadas.
 
-> Status: G2 em andamento. Existem scanner somente leitura, Protection Engine e `boost --dry-run` (só mostra o plano); não há booster, ações ou ganhos medidos.
+> Status: G2 em andamento. Existem scanner somente leitura, Protection Engine, `boost --dry-run` (só mostra o plano) e, **experimental**, `boost --experimental` (baixa a prioridade de processos escolhidos, com confirmação por item) + `restore`. A ação experimental não teve revisão independente nem testes de crash em VM e fica fora de qualquer release. Nenhum ganho foi medido.
 
 ## Objetivos
 
@@ -30,14 +30,15 @@ VibeBooster é um utilitário desktop open source para Windows que reduz a compe
 | [docs/SCANNER.md](docs/SCANNER.md) | Scanner G1: APIs, unknown, limites, benchmark |
 | [docs/PROTECTION.md](docs/PROTECTION.md) | Protection Engine: regras fail-closed, árvore, PID reuse |
 | [docs/PLANNER.md](docs/PLANNER.md) | Regras TOML e `boost --dry-run` |
-| [docs/JOURNAL.md](docs/JOURNAL.md) | Journal write-ahead, recuperação e rollback (só mocks) |
+| [docs/JOURNAL.md](docs/JOURNAL.md) | Journal write-ahead, recuperação, rollback e actuator Win32 |
+| [docs/security/THREAT-MODEL-VIB-8.md](docs/security/THREAT-MODEL-VIB-8.md) | Threat model da primeira ação real (prioridade) |
 | [docs/LINEAR.md](docs/LINEAR.md) | Time, projeto e backlog sugeridos |
 | [docs/SETUP.md](docs/SETUP.md) | Publicação inicial e configuração do Linear |
 | [PROMPT-INICIAL.md](PROMPT-INICIAL.md) | Prompt de kickoff para agente |
 
 ## Desenvolvimento
 
-Windows 11 x64 prioritário, Rust 1.100.1 (fixado em `rust-toolchain.toml`) com target MSVC; Windows 10 22H2 apenas compatibilidade de melhor esforço. Estado atual: **somente leitura** (`scan`, `boost --dry-run`, `status`); nenhuma ação de otimização existe. Detalhes em [docs/SCANNER.md](docs/SCANNER.md), [docs/PROTECTION.md](docs/PROTECTION.md) e [docs/PLANNER.md](docs/PLANNER.md).
+Windows 11 x64 prioritário, Rust 1.100.1 (fixado em `rust-toolchain.toml`) com target MSVC; Windows 10 22H2 apenas compatibilidade de melhor esforço. Estado atual: `scan`, `boost --dry-run` e `status` são somente leitura; a única ação é `boost --experimental` (prioridade normal para abaixo do normal, só após confirmação por item, desfeita com `restore`). Detalhes em [docs/SCANNER.md](docs/SCANNER.md), [docs/PROTECTION.md](docs/PROTECTION.md) e [docs/PLANNER.md](docs/PLANNER.md).
 
 ```powershell
 cargo fmt --all -- --check
@@ -49,6 +50,8 @@ cargo deny check            # requer: cargo install cargo-deny --version 0.22.2 
 .\target\release\vibebooster.exe scan --json         # estruturado
 .\target\release\vibebooster.exe boost --dry-run     # plano, não executa
 .\target\release\vibebooster.exe status              # sessão: idle / active / recovery
+.\target\release\vibebooster.exe boost --experimental  # EXPERIMENTAL: pergunta item a item
+.\target\release\vibebooster.exe restore             # desfaz o último boost
 ```
 
 ## Licença
