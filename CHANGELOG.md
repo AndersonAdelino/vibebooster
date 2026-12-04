@@ -2,7 +2,29 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow SemVer.
 
-## [0.1.0-alpha.1] — unreleased
+## [0.1.0-alpha.2] - 2026-12-03
+
+First pre-release with an action. The **CLI** can lower the CPU priority of processes you approve, one by one, and undo it. The GUI stays read-only.
+
+### Added
+
+- `vibebooster boost --experimental`: for each enabled rule, shows the target and asks `[y/N]`; then re-scans, re-checks protection and identity, writes the journal **before** acting, and changes the priority from normal to below normal. Never above normal; never a protected process.
+- `vibebooster restore`: puts every changed process back to normal, in reverse order, without overwriting changes made by someone else. Safe to repeat and to run after a crash.
+- Restore lists processes started by a lowered process during the session that inherited below normal (report only), also when the lowered process already exited.
+- Gain benchmark (docs/BENCHMARK.md): under synthetic CPU contention, foreground work took 45% less time with the background hog lowered (median of 5 runs, one notebook). Not a claim about real workloads.
+
+### Security
+
+- Threat model VIB-8 reviewed by the maintainer (independent of the code author), with documented residual risks: priority value race between read and write, ambiguous recovery of an interrupted step, protection changes in the short window before the write (section 8).
+- 50 crash runs (process killed at random points during apply and restore) all recovered, on the CI runner.
+
+### Known limitations
+
+- Changes only CPU priority: memory, disk and GPU are not affected. There is a gain only when a lowered process actually competes for the CPU.
+- Hard power-off is not tested; it cannot leave a process lowered (priorities do not survive it).
+- Same as 0.1.0-alpha.1: GUI memory above budget, binaries not signed, no screen-reader support.
+
+## [0.1.0-alpha.1] - 2026-12-03
 
 First pre-release. **Read-only**: neither binary contains any API that changes system state (checked in CI). No performance gain is claimed.
 
