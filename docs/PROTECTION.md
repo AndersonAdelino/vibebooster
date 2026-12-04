@@ -31,7 +31,7 @@ Tool Help parent PIDs can point to a process that exited and whose PID was reuse
 ## Known limits
 
 - No publisher/signature check yet (F02). Unknown vendor driver/hardware helpers outside the Windows directory are only protected if listed.
-- Orphans of an exited workspace parent (e.g. a `tail.exe` left by a closed terminal) lose tree protection. That is the Watchdog's domain (B11), which only recommends.
+- Orphans of an exited workspace parent (e.g. a `tail.exe` left by a closed terminal) lose tree protection. That is the Watchdog's domain (docs/WATCHDOG.md), which only lists them as candidates.
 - Session 0 services that deny access are protected by `unknown_identity` (session not readable), not `other_session`.
 - No user-defined protection list yet (Settings, B09).
 

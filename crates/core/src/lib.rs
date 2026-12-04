@@ -1,4 +1,5 @@
-//! VibeBooster core: system scanner, Protection Engine, planner and journal.
+//! VibeBooster core: system scanner, Protection Engine, planner, journal and
+//! the read-only Memory Watchdog.
 //!
 //! The only code that changes system state is the experimental `Win32Actuator`
 //! (process priority, used through the journal after user consent). Every field that could not be read
@@ -12,6 +13,7 @@ mod planner;
 mod platform;
 mod protection;
 mod rules;
+mod watchdog;
 
 use std::time::{Duration, Instant};
 
@@ -25,6 +27,10 @@ pub use planner::{Decision, Plan, PlanItem, Skip, Target, plan, revalidate};
 pub use platform::{Win32Actuator, Win32Source};
 pub use protection::{Category, ProtectionSet, Reason, Verdict, protect};
 pub use rules::{Action, RULES_SCHEMA_VERSION, Rule, RulesError, load_rules, parse_rules};
+pub use watchdog::{
+    AVAILABLE_LOW_PERCENT, COMMIT_HIGH_PERCENT, ORPHAN_MIN_AGE_SECS, OrphanCandidate, Pressure,
+    PressureLevel, WatchReport, watch,
+};
 
 /// Bumped on any breaking change to the JSON output.
 pub const SCHEMA_VERSION: u32 = 1;

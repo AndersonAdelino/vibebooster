@@ -28,6 +28,7 @@ VibeBooster é um utilitário desktop open source para Windows que reduz a compe
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Fluxo de contribuição |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Entregas e gates |
 | [docs/SCANNER.md](docs/SCANNER.md) | Scanner G1: APIs, unknown, limites, benchmark |
+| [docs/WATCHDOG.md](docs/WATCHDOG.md) | Memory Watchdog: pressão de memória e candidatos a órfão (somente leitura) |
 | [docs/BENCHMARK.md](docs/BENCHMARK.md) | Benchmark de ganho da ação de prioridade (F12) |
 | [docs/PROTECTION.md](docs/PROTECTION.md) | Protection Engine: regras fail-closed, árvore, PID reuse |
 | [docs/PLANNER.md](docs/PLANNER.md) | Regras TOML e `boost --dry-run` |

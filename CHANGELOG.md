@@ -2,6 +2,12 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow SemVer.
 
+## [Unreleased]
+
+### Added
+
+- `vibebooster watchdog [--json]`: memory pressure (commit and available memory; file cache never counted) and orphan candidates (runtimes whose parent exited, running 10+ minutes). Read-only and advisory: never closes or changes anything. See docs/WATCHDOG.md.
+
 ## [0.1.0-alpha.2] - 2026-12-04
 
 First pre-release with an action. The **CLI** can lower the CPU priority of processes you approve, one by one, and undo it. The GUI stays read-only.
