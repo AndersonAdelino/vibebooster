@@ -228,7 +228,7 @@ fn is(name: &str, list: &[&str]) -> bool {
     list.iter().any(|n| n.eq_ignore_ascii_case(name))
 }
 
-fn workspace_category(name: &str) -> Option<Category> {
+pub(crate) fn workspace_category(name: &str) -> Option<Category> {
     WORKSPACE
         .iter()
         .find(|(_, names)| is(name, names))
@@ -357,7 +357,7 @@ fn base_reasons(
 /// reused. A parent created after its child is provably not the real parent.
 /// When either creation time is unknown the link is kept: here it can only add
 /// protection.
-fn valid_parent(parent: &Process, child: &Process) -> bool {
+pub(crate) fn valid_parent(parent: &Process, child: &Process) -> bool {
     if parent.pid == child.pid {
         return false;
     }

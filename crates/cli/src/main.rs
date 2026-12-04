@@ -8,6 +8,7 @@
 #[cfg(feature = "experimental-actions")]
 mod boost;
 mod diagnose;
+mod watchdog;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -23,18 +24,20 @@ USAGE:
     vibebooster restore
     vibebooster status [--json]
     vibebooster diagnose [--json]
+    vibebooster watchdog [--json]
     vibebooster --help | --version
 
 COMMANDS:
     scan                  Read memory, CPU, processes, services and protection verdicts.
     boost --dry-run       Show what enabled rules would do. Executes nothing.
-    boost --experimental  Developer builds only (feature experimental-actions); not in
-                          releases. Asks before each change (interactive console
-                          only) and lowers the chosen processes to below normal.
-    restore               Developer builds only. Undo the last boost. Safe to repeat.
+    boost --experimental  Asks before each change (interactive console only) and
+                          lowers the chosen processes to below normal.
+    restore               Undo the last boost. Safe to repeat.
     status                Show whether a session is idle, active or needs recovery.
     diagnose              What VibeBooster can read on this machine, for bug reports.
                           Counts only: no process names, paths or user name.
+    watchdog              Memory pressure and orphan candidates. Advisory only:
+                          never closes or changes anything.
 
 Data (rules.toml, journal.json) lives in %LOCALAPPDATA%\\VibeBooster (see rules/example.toml).
 
@@ -96,8 +99,27 @@ fn main() -> ExitCode {
             [j] if j == "--json" => run_diagnose(true),
             _ => usage_error("diagnose accepts only --json"),
         },
+        Some("watchdog") => match &args[1..] {
+            [] => run_watchdog(false),
+            [j] if j == "--json" => run_watchdog(true),
+            _ => usage_error("watchdog accepts only --json"),
+        },
         Some(other) => usage_error(&format!("unknown command '{other}'")),
     }
+}
+
+fn run_watchdog(json: bool) -> ExitCode {
+    let s = match scan(&parse_opts(&[], false).expect("defaults parse")) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let r = vibebooster_core::watch(&s);
+    if json {
+        println!("{}", watchdog::to_json(&r));
+    } else {
+        print!("{}", watchdog::render(&r));
+    }
+    ExitCode::SUCCESS
 }
 
 fn run_diagnose(json: bool) -> ExitCode {
