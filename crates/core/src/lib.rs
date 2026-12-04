@@ -118,6 +118,8 @@ pub struct ProcessDetails {
     pub working_set_bytes: Option<u64>,
     /// Current priority class (`GetPriorityClass`).
     pub priority: Option<Priority>,
+    /// Execution-speed power throttling (`GetProcessInformation`).
+    pub qos: Option<Qos>,
 }
 
 /// Process priority class. Raw values are the documented `*_PRIORITY_CLASS` constants.
@@ -177,6 +179,51 @@ impl Priority {
         ]
         .into_iter()
         .find(|p| p.as_str() == s)
+    }
+}
+
+/// Execution-speed power throttling of a process (EcoQoS), from
+/// `PROCESS_POWER_THROTTLING_STATE`: control bit off = `Default`; control on and
+/// state on = `Eco`; control on and state off = `High`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Qos {
+    /// Windows decides with its own heuristics.
+    Default,
+    /// Forced EcoQoS.
+    Eco,
+    /// Forced off: full speed requested.
+    High,
+}
+
+impl Qos {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Eco => "eco",
+            Self::High => "high",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [Self::Default, Self::Eco, Self::High]
+            .into_iter()
+            .find(|q| q.as_str() == s)
+    }
+}
+
+/// A value an action reads and writes. The action decides which kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setting {
+    Priority(Priority),
+    Qos(Qos),
+}
+
+impl Setting {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Priority(p) => p.as_str(),
+            Self::Qos(q) => q.as_str(),
+        }
     }
 }
 

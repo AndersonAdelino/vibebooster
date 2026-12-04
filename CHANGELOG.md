@@ -6,6 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ### Added
 
+- `eco` rule action (EcoQoS, threat model VIB-8c): moves an approved process from the Windows default QoS to EcoQoS (slower, more efficient) and back with `restore`. Skipped when the app chose its own QoS. Not inherited by child processes (tested). Journal format v2; v1 journals from 0.1.0-alpha.2 are still restorable.
+- `scan --json` reports each process's `qos` (`default`, `eco`, `high` or `null`).
+
 - `vibebooster watchdog [--json]`: memory pressure (commit and available memory; file cache never counted) and orphan candidates (runtimes whose parent exited, running 10+ minutes). Read-only and advisory: never closes or changes anything. See docs/WATCHDOG.md.
 
 ## [0.1.0-alpha.2] - 2026-12-04

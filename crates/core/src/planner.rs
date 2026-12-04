@@ -5,7 +5,7 @@
 //! [`revalidate`] against a fresh snapshot right before each action and must
 //! not trust a plan it did not just compute.
 
-use crate::{Action, Priority, ProtectionSet, Reason, Rule, Snapshot};
+use crate::{Action, Priority, ProtectionSet, Qos, Reason, Rule, Setting, Snapshot};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
@@ -36,8 +36,8 @@ pub struct Target {
 pub enum Decision {
     /// Would be applied after explicit, per-item consent.
     Propose {
-        from: Priority,
-        to: Priority,
+        from: Setting,
+        to: Setting,
     },
     Skip(Skip),
 }
@@ -51,6 +51,9 @@ pub enum Skip {
     /// purpose by someone and is left alone.
     NotNormalPriority(Priority),
     PriorityUnknown,
+    /// EcoQoS only replaces the Windows default; an app's own choice is kept.
+    QosNotDefault(Qos),
+    QosUnknown,
 }
 
 impl Skip {
@@ -61,6 +64,8 @@ impl Skip {
             Self::Protected(_) => "protected",
             Self::NotNormalPriority(_) => "not_normal_priority",
             Self::PriorityUnknown => "priority_unknown",
+            Self::QosNotDefault(_) => "qos_not_default",
+            Self::QosUnknown => "qos_unknown",
         }
     }
 }
@@ -112,7 +117,7 @@ pub fn plan(s: &Snapshot, prot: &ProtectionSet, rules: &[Rule]) -> Plan {
             let decision = if !reasons.is_empty() {
                 Decision::Skip(Skip::Protected(reasons.clone()))
             } else {
-                decide(r.action, d.priority)
+                decide(r.action, r.action.current(d))
             };
             items.push(item(Some(target), decision));
         }
@@ -132,14 +137,16 @@ fn matches_rule(r: &Rule, p: &crate::Process) -> bool {
             .is_some_and(|path| path.eq_ignore_ascii_case(&r.match_path))
 }
 
-fn decide(action: Action, current: Option<Priority>) -> Decision {
-    match (action, current) {
-        (Action::LowerPriority, Some(Priority::Normal)) => Decision::Propose {
-            from: Priority::Normal,
-            to: Priority::BelowNormal,
-        },
-        (Action::LowerPriority, Some(p)) => Decision::Skip(Skip::NotNormalPriority(p)),
-        (Action::LowerPriority, None) => Decision::Skip(Skip::PriorityUnknown),
+fn decide(action: Action, current: Option<Setting>) -> Decision {
+    let (from, to) = action.transition();
+    match current {
+        Some(c) if c == from => Decision::Propose { from, to },
+        Some(Setting::Priority(p)) => Decision::Skip(Skip::NotNormalPriority(p)),
+        Some(Setting::Qos(q)) => Decision::Skip(Skip::QosNotDefault(q)),
+        None => Decision::Skip(match action {
+            Action::LowerPriority => Skip::PriorityUnknown,
+            Action::Eco => Skip::QosUnknown,
+        }),
     }
 }
 
@@ -169,8 +176,8 @@ pub fn revalidate(
     {
         return Err("target path changed");
     }
-    if p.details.priority != Some(from) {
-        return Err("target priority changed");
+    if item.action.current(&p.details) != Some(from) {
+        return Err("target setting changed");
     }
     Ok(())
 }

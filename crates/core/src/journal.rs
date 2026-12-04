@@ -10,12 +10,13 @@
 //! and the experimental `Win32Actuator` (VIB-13; not for release until the
 //! VIB-8 independent review and VM crash tests are done).
 
-use crate::{Action, Decision, PlanItem, Priority, Process, Snapshot, Target};
+use crate::{Action, Decision, PlanItem, Priority, Process, Setting, Snapshot, Target};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-pub const JOURNAL_VERSION: u64 = 1;
+/// v2 adds the `eco` action; v1 journals (priority only) are still read.
+pub const JOURNAL_VERSION: u64 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryState {
@@ -69,8 +70,8 @@ pub struct Entry {
     pub rule_id: String,
     pub action: Action,
     pub target: Target,
-    pub before: Priority,
-    pub expected: Priority,
+    pub before: Setting,
+    pub expected: Setting,
     pub state: EntryState,
     pub updated_at_unix_ms: u64,
     /// Sanitized: fixed text plus a Win32 code, never paths or user data.
@@ -112,6 +113,7 @@ impl Journal {
         let mut frontier: Vec<(u32, Option<u64>)> = self
             .entries
             .iter()
+            .filter(|e| e.action == Action::LowerPriority)
             .map(|e| (e.target.pid, Some(e.target.created_filetime)))
             .collect();
         let mut seen: HashSet<(u32, Option<u64>)> = frontier.iter().copied().collect();
@@ -194,7 +196,7 @@ impl ActError {
         match self {
             Self::Gone => format!("{what}: target exited"),
             Self::Denied => format!("{what}: access denied"),
-            Self::Changed => format!("{what}: priority changed by someone else; left as is"),
+            Self::Changed => format!("{what}: changed by someone else; left as is"),
             Self::Other(c) => format!("{what} failed (Win32 error {c})"),
         }
     }
@@ -204,15 +206,11 @@ impl ActError {
 /// whole identity (PID, creation time and path) on the same handle they read or
 /// write through, and return `Gone` on any mismatch.
 pub trait Actuator {
-    fn priority(&mut self, target: &Target) -> Result<Priority, ActError>;
-    /// Sets `to` only if the priority is still `from` (checked on the same
-    /// handle as the write), otherwise `Changed`.
-    fn set_priority(
-        &mut self,
-        target: &Target,
-        from: Priority,
-        to: Priority,
-    ) -> Result<(), ActError>;
+    /// Reads the setting `action` works on (priority class or QoS).
+    fn read(&mut self, target: &Target, action: Action) -> Result<Setting, ActError>;
+    /// Sets `to` only if the setting is still `from` (checked on the same
+    /// handle as the write), otherwise `Changed`. `from` and `to` are the same kind.
+    fn write(&mut self, target: &Target, from: Setting, to: Setting) -> Result<(), ActError>;
 }
 
 /// Durable journal storage. `save` must be atomic: after a crash, `load`
@@ -255,7 +253,7 @@ pub fn apply<S: Store, A: Actuator>(
             continue;
         };
         // Never write an entry that `journal_from_json` would reject (T5).
-        if !allowed(*from, *to) {
+        if (*from, *to) != item.action.transition() {
             continue;
         }
         let i = j.entries.len();
@@ -272,14 +270,11 @@ pub fn apply<S: Store, A: Actuator>(
         });
         store.save(&j)?; // intent is durable before the action
 
-        let (state, error) = match act.priority(target) {
+        let (state, error) = match act.read(target, item.action) {
             Err(ActError::Gone) => (EntryState::TargetExited, None),
             Err(e) => (EntryState::Failed, Some(e.describe("read priority"))),
-            Ok(cur) if cur != *from => (
-                EntryState::Conflict,
-                Some("priority changed before apply".into()),
-            ),
-            Ok(_) => match act.set_priority(target, *from, *to) {
+            Ok(cur) if cur != *from => (EntryState::Conflict, Some("changed before apply".into())),
+            Ok(_) => match act.write(target, *from, *to) {
                 Ok(()) => (EntryState::Applied, None),
                 Err(ActError::Gone) => (EntryState::TargetExited, None),
                 Err(e @ ActError::Changed) => (EntryState::Conflict, Some(e.describe("apply"))),
@@ -314,16 +309,13 @@ pub fn recover<S: Store, A: Actuator>(
         if e.state != EntryState::Pending {
             continue;
         }
-        let (state, error) = match act.priority(&e.target) {
+        let (state, error) = match act.read(&e.target, e.action) {
             Err(ActError::Gone) => (EntryState::TargetExited, None),
             // Can't tell whether it was applied: keep pending, try again later.
             Err(err) => (EntryState::Pending, Some(err.describe("recover"))),
             Ok(p) if p == e.expected => (EntryState::Applied, None),
             Ok(p) if p == e.before => (EntryState::Failed, Some("not applied before crash".into())),
-            Ok(_) => (
-                EntryState::Conflict,
-                Some("priority changed by someone else".into()),
-            ),
+            Ok(_) => (EntryState::Conflict, Some("changed by someone else".into())),
         };
         set(&mut j.entries[i], state, error);
         store.save(&j)?;
@@ -355,17 +347,17 @@ pub fn restore<S: Store, A: Actuator>(
         if e.state != EntryState::Applied {
             continue;
         }
-        let (t, before, expected) = (e.target.clone(), e.before, e.expected);
-        let (state, error) = match act.priority(&t) {
+        let (t, action, before, expected) = (e.target.clone(), e.action, e.before, e.expected);
+        let (state, error) = match act.read(&t, action) {
             Err(ActError::Gone) => (EntryState::TargetExited, None),
             // Keep `applied` so a later restore retries.
             Err(err) => (EntryState::Applied, Some(err.describe("read priority"))),
             Ok(p) if p == before => (EntryState::Restored, None),
             Ok(p) if p != expected => (
                 EntryState::Conflict,
-                Some("priority changed by someone else; left as is".into()),
+                Some("changed by someone else; left as is".into()),
             ),
-            Ok(_) => match act.set_priority(&t, expected, before) {
+            Ok(_) => match act.write(&t, expected, before) {
                 Ok(()) => (EntryState::Restored, None),
                 Err(ActError::Gone) => (EntryState::TargetExited, None),
                 Err(e @ ActError::Changed) => (EntryState::Conflict, Some(e.describe("restore"))),
@@ -423,7 +415,7 @@ pub fn journal_from_json(s: &str) -> Result<Journal, JournalError> {
     let v: Value = serde_json::from_str(s).map_err(|e| JournalError::Corrupt(e.to_string()))?;
     let o = v.as_object().ok_or_else(|| bad("not an object"))?;
     let version = u64_of(o, "version")?;
-    if version != JOURNAL_VERSION {
+    if !(1..=JOURNAL_VERSION).contains(&version) {
         return Err(JournalError::UnsupportedVersion(version));
     }
     let entries = o
@@ -431,7 +423,7 @@ pub fn journal_from_json(s: &str) -> Result<Journal, JournalError> {
         .and_then(Value::as_array)
         .ok_or_else(|| bad("missing entries"))?
         .iter()
-        .map(entry_from)
+        .map(|e| entry_from(e, version))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Journal {
         version,
@@ -441,26 +433,24 @@ pub fn journal_from_json(s: &str) -> Result<Journal, JournalError> {
     })
 }
 
-fn entry_from(v: &Value) -> Result<Entry, JournalError> {
+fn entry_from(v: &Value, version: u64) -> Result<Entry, JournalError> {
     let bad = |m: &str| JournalError::Corrupt(m.to_string());
     let o = v.as_object().ok_or_else(|| bad("entry is not an object"))?;
-    let prio = |k: &str| {
-        str_of(o, k).and_then(|s| Priority::parse(&s).ok_or_else(|| bad("unknown priority")))
-    };
-    let action = match str_of(o, "action")?.as_str() {
-        "lower_priority" => Action::LowerPriority,
-        _ => return Err(bad("unknown action")),
-    };
+    let action = Action::parse(&str_of(o, "action")?).ok_or_else(|| bad("unknown action"))?;
+    if version == 1 && action != Action::LowerPriority {
+        return Err(bad("action not valid in a v1 journal"));
+    }
     let error = match o.get("error") {
         Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s.clone()),
         _ => return Err(bad("invalid error field")),
     };
-    // T5: the journal is same-user writable. Accept only the one transition
-    // VibeBooster can write, so a tampered entry can never make restore set
-    // anything other than `normal`.
-    if !allowed(prio("before")?, prio("expected")?) {
-        return Err(bad("entry is not normal -> below_normal"));
+    // T5 / E2: the journal is same-user writable. Accept only the one transition
+    // each action can write, so a tampered entry can never make restore set
+    // anything else (priority: back to normal; eco: back to default).
+    let (from, to) = action.transition();
+    if str_of(o, "before")? != from.as_str() || str_of(o, "expected")? != to.as_str() {
+        return Err(bad("entry is not the action's only transition"));
     }
     let path = str_of(o, "path")?;
     if !is_absolute_win_path(&path) {
@@ -478,17 +468,12 @@ fn entry_from(v: &Value) -> Result<Entry, JournalError> {
             name: str_of(o, "name")?,
             path,
         },
-        before: prio("before")?,
-        expected: prio("expected")?,
+        before: from,
+        expected: to,
         state: EntryState::parse(&str_of(o, "state")?).ok_or_else(|| bad("unknown state"))?,
         updated_at_unix_ms: u64_of(o, "updated_at_unix_ms")?,
         error,
     })
-}
-
-/// The only transition VibeBooster performs, so the only one restore can undo.
-fn allowed(before: Priority, expected: Priority) -> bool {
-    (before, expected) == (Priority::Normal, Priority::BelowNormal)
 }
 
 fn is_absolute_win_path(p: &str) -> bool {

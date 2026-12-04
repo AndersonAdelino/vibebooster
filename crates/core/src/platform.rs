@@ -2,15 +2,16 @@
 //!
 //! `Win32Source` calls only documented query APIs with the minimum access rights:
 //! `PROCESS_QUERY_LIMITED_INFORMATION` for processes and
-//! `SC_MANAGER_ENUMERATE_SERVICE` for the service manager. The only write is
-//! `Win32Actuator`'s `SetPriorityClass` (normal <-> below normal, identity
-//! checked on the same handle; VIB-13, experimental). Nothing here reads another
+//! `SC_MANAGER_ENUMERATE_SERVICE` for the service manager. The only writes are
+//! `Win32Actuator`'s `SetPriorityClass` (normal <-> below normal, VIB-13) and
+//! `SetProcessInformation(ProcessPowerThrottling)` (default <-> eco, VIB-8c),
+//! identity checked on the same handle. Nothing here reads another
 //! process's memory, environment or command line.
 //! All `unsafe` is confined to this file; each block states its contract.
 
 use crate::{
-    ActError, Actuator, ApiError, CpuTimes, Memory, Priority, ProbeError, ProcessDetails,
-    ProcessEntry, SelfCost, Service, ServiceState, Source, Target,
+    ActError, Action, Actuator, ApiError, CpuTimes, Memory, Priority, ProbeError, ProcessDetails,
+    ProcessEntry, Qos, SelfCost, Service, ServiceState, Setting, Source, Target,
 };
 use std::mem::size_of;
 use std::ptr;
@@ -36,9 +37,11 @@ use windows_sys::Win32::System::SystemInformation::{
     GetSystemTimeAsFileTime, GetSystemWindowsDirectoryW, GlobalMemoryStatusEx, MEMORYSTATUSEX,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetPriorityClass, GetProcessTimes, GetSystemTimes, OpenProcess,
-    PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_SET_INFORMATION, QueryFullProcessImageNameW, SetPriorityClass,
+    GetCurrentProcess, GetPriorityClass, GetProcessInformation, GetProcessTimes, GetSystemTimes,
+    OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32,
+    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
+    ProcessPowerThrottling, QueryFullProcessImageNameW, SetPriorityClass, SetProcessInformation,
 };
 
 /// Longest Win32 path in UTF-16 units.
@@ -215,25 +218,93 @@ fn priority_of(h: &Handle) -> Result<Priority, ActError> {
     Priority::from_raw(raw).ok_or_else(|| ActError::Other(last_error()))
 }
 
+/// `None` if the call fails (e.g. a build without the information class).
+fn qos_of(h: HANDLE) -> Option<Qos> {
+    let mut st = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: 0,
+        StateMask: 0,
+    };
+    // SAFETY: valid out-pointer to a correctly sized struct; handle has
+    // PROCESS_QUERY_LIMITED_INFORMATION (documented as sufficient).
+    let ok = unsafe {
+        GetProcessInformation(
+            h,
+            ProcessPowerThrottling,
+            (&raw mut st).cast(),
+            size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        )
+    } != 0;
+    let speed = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    ok.then_some(match (st.ControlMask & speed, st.StateMask & speed) {
+        (0, _) => Qos::Default,
+        (_, 0) => Qos::High,
+        _ => Qos::Eco,
+    })
+}
+
+fn set_qos(h: HANDLE, q: Qos) -> bool {
+    let speed = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    let (control, state) = match q {
+        Qos::Default => (0, 0),
+        Qos::Eco => (speed, speed),
+        Qos::High => (speed, 0),
+    };
+    let st = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: control,
+        StateMask: state,
+    };
+    // SAFETY: pointer to a correctly sized struct that outlives the call; handle
+    // has PROCESS_SET_INFORMATION, required by SetProcessInformation.
+    let ok = unsafe {
+        SetProcessInformation(
+            h,
+            ProcessPowerThrottling,
+            (&raw const st).cast(),
+            size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        )
+    };
+    ok != 0
+}
+
+fn setting_of(h: &Handle, action: Action) -> Result<Setting, ActError> {
+    match action {
+        Action::LowerPriority => priority_of(h).map(Setting::Priority),
+        Action::Eco => qos_of(h.0)
+            .map(Setting::Qos)
+            .ok_or_else(|| ActError::Other(last_error())),
+    }
+}
+
 impl Actuator for Win32Actuator {
-    fn priority(&mut self, t: &Target) -> Result<Priority, ActError> {
-        priority_of(&self.open(t, PROCESS_QUERY_LIMITED_INFORMATION)?)
+    fn read(&mut self, t: &Target, action: Action) -> Result<Setting, ActError> {
+        setting_of(&self.open(t, PROCESS_QUERY_LIMITED_INFORMATION)?, action)
     }
 
-    fn set_priority(&mut self, t: &Target, from: Priority, to: Priority) -> Result<(), ActError> {
-        // Defense in depth: never raise above normal, whatever the caller asks.
-        if !matches!(to, Priority::Normal | Priority::BelowNormal) {
-            return Err(ActError::Other(ERROR_INVALID_PARAMETER));
-        }
+    fn write(&mut self, t: &Target, from: Setting, to: Setting) -> Result<(), ActError> {
+        // Defense in depth: only the values the two actions use, never a raise
+        // above normal or a forced QoS, and never a kind mismatch.
+        let action = match (from, to) {
+            (Setting::Priority(_), Setting::Priority(Priority::Normal | Priority::BelowNormal)) => {
+                Action::LowerPriority
+            }
+            (Setting::Qos(_), Setting::Qos(Qos::Default | Qos::Eco)) => Action::Eco,
+            _ => return Err(ActError::Other(ERROR_INVALID_PARAMETER)),
+        };
         let h = self.open(
             t,
             PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION,
         )?;
-        if priority_of(&h)? != from {
+        if setting_of(&h, action)? != from {
             return Err(ActError::Changed);
         }
-        // SAFETY: handle has PROCESS_SET_INFORMATION, required by SetPriorityClass.
-        if unsafe { SetPriorityClass(h.0, to.raw()) } == 0 {
+        let ok = match to {
+            // SAFETY: handle has PROCESS_SET_INFORMATION, required by SetPriorityClass.
+            Setting::Priority(p) => (unsafe { SetPriorityClass(h.0, p.raw()) }) != 0,
+            Setting::Qos(q) => set_qos(h.0, q),
+        };
+        if !ok {
             return Err(match last_error() {
                 ERROR_ACCESS_DENIED => ActError::Denied,
                 code => ActError::Other(code),
@@ -366,6 +437,7 @@ impl Source for Win32Source {
 
         // SAFETY: handle has PROCESS_QUERY_LIMITED_INFORMATION (documented as sufficient).
         d.priority = Priority::from_raw(unsafe { GetPriorityClass(h.0) });
+        d.qos = qos_of(h.0);
 
         let mut session = 0;
         // SAFETY: valid out-pointer.

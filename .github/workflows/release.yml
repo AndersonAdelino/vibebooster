@@ -46,11 +46,13 @@ jobs:
       - name: Only the CLI contains the write API
         shell: pwsh
         run: |
-          if (-not (Select-String -Path target/release/vibebooster.exe -Pattern 'SetPriorityClass' -SimpleMatch -Quiet)) {
-            throw "vibebooster.exe was built without the priority action"
-          }
-          if (Select-String -Path target/release/vibebooster-gui.exe -Pattern 'SetPriorityClass' -SimpleMatch -Quiet) {
-            throw "SetPriorityClass found in vibebooster-gui.exe"
+          foreach ($api in 'SetPriorityClass', 'SetProcessInformation') {
+            if (-not (Select-String -Path target/release/vibebooster.exe -Pattern $api -SimpleMatch -Quiet)) {
+              throw "vibebooster.exe was built without $api"
+            }
+            if (Select-String -Path target/release/vibebooster-gui.exe -Pattern $api -SimpleMatch -Quiet) {
+              throw "$api found in vibebooster-gui.exe"
+            }
           }
 
       - name: Install SBOM and license tools (pinned)

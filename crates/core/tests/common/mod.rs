@@ -22,6 +22,7 @@ pub fn proc(r: Row) -> Process {
             private_working_set_bytes: Some(1 << 20),
             working_set_bytes: Some(2 << 20),
             priority: Some(Priority::Normal),
+            qos: Some(vibebooster_core::Qos::Default),
         }
     } else {
         ProcessDetails::default()

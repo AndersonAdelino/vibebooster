@@ -22,12 +22,41 @@ pub const RULES_SCHEMA_VERSION: i64 = 1;
 pub enum Action {
     /// Normal → below-normal priority class.
     LowerPriority,
+    /// Default → EcoQoS (execution-speed power throttling).
+    Eco,
 }
 
 impl Action {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::LowerPriority => "lower_priority",
+            Self::Eco => "eco",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [Self::LowerPriority, Self::Eco]
+            .into_iter()
+            .find(|a| a.as_str() == s)
+    }
+
+    /// The setting this action reads on a process.
+    pub fn current(self, d: &crate::ProcessDetails) -> Option<crate::Setting> {
+        match self {
+            Self::LowerPriority => d.priority.map(crate::Setting::Priority),
+            Self::Eco => d.qos.map(crate::Setting::Qos),
+        }
+    }
+
+    /// The only change this action may make: (from, to).
+    pub fn transition(self) -> (crate::Setting, crate::Setting) {
+        use crate::{Priority, Qos, Setting};
+        match self {
+            Self::LowerPriority => (
+                Setting::Priority(Priority::Normal),
+                Setting::Priority(Priority::BelowNormal),
+            ),
+            Self::Eco => (Setting::Qos(Qos::Default), Setting::Qos(Qos::Eco)),
         }
     }
 }
@@ -155,10 +184,8 @@ pub fn parse_rules(src: &str) -> Result<Vec<Rule>, RulesError> {
         let rule = Rule {
             id: t.string("id")?,
             enabled: t.bool("enabled")?,
-            action: match t.string("action")?.as_str() {
-                "lower_priority" => Action::LowerPriority,
-                _ => return Err(err(t.line_of("action"), "unknown action")),
-            },
+            action: Action::parse(&t.string("action")?)
+                .ok_or_else(|| err(t.line_of("action"), "unknown action"))?,
             match_name: t.string("match_name")?,
             match_path: t.string("match_path")?,
             reason: t.string("reason")?,

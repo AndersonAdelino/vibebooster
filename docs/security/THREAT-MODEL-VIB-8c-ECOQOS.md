@@ -1,6 +1,6 @@
 # Threat model VIB-8c: EcoQoS action
 
-Status: **approved by the maintainer (2026-12-04)**: G1-G4 accepted as recommended. Implementation in progress. Builds on VIB-8 (priority action): same consent, journal, protection and identity controls. Risk class: **high** (GOVERNANCE: changes another process's scheduling).
+Status: **approved by the maintainer (2026-12-04)**: G1-G4 accepted as recommended. Implemented (section 4 items 1-3 done); benchmark (item 4) and maintainer review (item 5) pending, so `eco` is not in a release yet. Builds on VIB-8 (priority action): same consent, journal, protection and identity controls. Risk class: **high** (GOVERNANCE: changes another process's scheduling).
 
 ## 1. Scope
 
@@ -33,7 +33,7 @@ Status: **approved by the maintainer (2026-12-04)**: G1-G4 accepted as recommend
 | E3 | User's work slowed (EcoQoS on a build, a dev server, an agent) | Protection Engine unchanged (workspace, OS, other session, unknown = never a target); per-item consent; warning text says it slows the process when the CPU is busy *and* when it is idle |
 | E4 | Leftover state after a crash | Write-ahead journal, recovery from real state (VIB-8 R2/R4 reasoning applies: the state lives in the process; power loss resets it) |
 | E5 | Read/write race (VIB-8 R1) | Same residual: no compare-and-set; window of two calls; worst case `default` or `eco`, never raised |
-| E6 | Children | Unlike priority, documentation does not state that children inherit EcoQoS. To be **tested** on a test-owned child before release; report like T9 if they do |
+| E6 | Children | **Tested: not inherited.** A child started by an EcoQoS process reads `default` (Windows 11 build 26300, 2026-12-04; `crates/core/tests/actuator.rs`, `eco_inheritance_by_children`). The test fails if a Windows update changes this, so the T9-style report would then be extended |
 | E7 | No gain on this hardware | On CPUs without efficiency cores (e.g. the maintainer's i5-10210U) EcoQoS mainly lowers clock speed: the gain may be heat/fan/battery, not foreground speed. **Benchmark before release**; ship only if the result is honest and published |
 | E8 | Journal format change breaks an open session | Journal v2 adds a typed state per action; the new reader still accepts v1 (priority) entries, so a session opened by alpha.2 can be restored by the next version |
 

@@ -43,8 +43,10 @@ jobs:
         shell: pwsh
         run: |
           foreach ($exe in 'vibebooster.exe', 'vibebooster-gui.exe') {
-            if (Select-String -Path "target/release/$exe" -Pattern 'SetPriorityClass' -SimpleMatch -Quiet) {
-              throw "SetPriorityClass found in $exe (default build)"
+            foreach ($api in 'SetPriorityClass', 'SetProcessInformation') {
+              if (Select-String -Path "target/release/$exe" -Pattern $api -SimpleMatch -Quiet) {
+                throw "$api found in $exe (default build)"
+              }
             }
           }
       - name: Binary size

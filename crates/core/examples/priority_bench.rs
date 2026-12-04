@@ -1,4 +1,4 @@
-//! Gain benchmark for the priority action (PRD F12), synthetic CPU contention.
+//! Gain benchmark for the actions (PRD F12), synthetic CPU contention.
 //!
 //! Only processes this program starts are touched: it re-runs itself as a
 //! "hog" (one busy thread per logical CPU), then times a fixed amount of
@@ -6,11 +6,12 @@
 //!
 //! - idle: no hog (ceiling);
 //! - baseline: hog at normal priority;
-//! - active: hog lowered to below normal through the real journal + actuator;
-//! - restored: hog back to normal through `restore`.
+//! - active: the action applied to the hog through the real journal + actuator
+//!   (`lower_priority`: below normal; `eco`: EcoQoS);
+//! - restored: hog back to its original setting through `restore`.
 //!
 //! The journal lives in a temp dir, never in the user's data dir.
-//! Run: `cargo run --release -p vibebooster-core --example priority_bench [reps]`
+//! Run: `cargo run --release -p vibebooster-core --example priority_bench [reps] [lower_priority|eco]`
 
 #[cfg(not(windows))]
 fn main() {
@@ -119,6 +120,11 @@ mod win {
             return;
         }
         let reps: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(5);
+        let action = args
+            .get(2)
+            .map_or(Some(Action::LowerPriority), |a| Action::parse(a))
+            .expect("action: lower_priority or eco");
+        let (from, to) = action.transition();
 
         let me = Win32Source::default()
             .probe(std::process::id())
@@ -135,7 +141,8 @@ mod win {
         let mut act = Win32Actuator::default();
 
         println!(
-            "logical CPUs: {}, reps: {reps}, work/thread: {WORK}",
+            "action: {}, logical CPUs: {}, reps: {reps}, work/thread: {WORK}",
+            action.as_str(),
             cpus()
         );
         println!("rep  idle_s  baseline_s  active_s  restored_s");
@@ -149,12 +156,9 @@ mod win {
             let item = PlanItem {
                 rule_id: "bench".into(),
                 rule_reason: "bench".into(),
-                action: Action::LowerPriority,
+                action,
                 target: Some(t.clone()),
-                decision: Decision::Propose {
-                    from: Priority::Normal,
-                    to: Priority::BelowNormal,
-                },
+                decision: Decision::Propose { from, to },
             };
             let mut store = FileStore::new(&dir);
             let j = apply(&[&item], &mut store, &mut act).expect("apply");
@@ -162,7 +166,7 @@ mod win {
             let active = foreground();
 
             assert!(restore(&mut store, &mut act).expect("restore").closed);
-            assert_eq!(act.priority(&t), Ok(Priority::Normal));
+            assert_eq!(act.read(&t, action), Ok(from));
             let restored = foreground();
 
             println!("{rep:>3}  {idle:>6.2}  {baseline:>10.2}  {active:>8.2}  {restored:>10.2}");
