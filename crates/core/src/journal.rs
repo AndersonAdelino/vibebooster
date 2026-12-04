@@ -10,7 +10,6 @@
 //! and the experimental `Win32Actuator` (VIB-13; not for release until the
 //! VIB-8 independent review and VM crash tests are done).
 
-use crate::protection::valid_parent;
 use crate::{Action, Decision, PlanItem, Priority, Process, Snapshot, Target};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -96,8 +95,12 @@ impl Journal {
     /// descendants of this session's targets, started after the session began
     /// (or with unknown start), that still run below normal. Report only: they
     /// may have been lowered on purpose, so nothing here changes them.
-    // ponytail: children of a target that already exited lose their tree link
-    // and are not found; add when a real case shows up.
+    ///
+    /// Targets that already exited still count: their PID and creation time are
+    /// in the journal. A child is skipped when a newer process now holds that PID
+    /// and was already running when the child started (PID reuse: it is the
+    /// real parent). Descendants of an exited *child* are not found (its identity
+    /// was never recorded).
     pub fn inherited_low_priority<'s>(&self, s: &'s Snapshot) -> Vec<&'s Process> {
         const UNIX_EPOCH_FILETIME: u64 = 116_444_736_000_000_000;
         // Saturating: the journal is untrusted input (T5).
@@ -105,27 +108,37 @@ impl Journal {
             .started_at_unix_ms
             .saturating_mul(10_000)
             .saturating_add(UNIX_EPOCH_FILETIME);
-        let is_target = |p: &Process| {
-            self.entries.iter().any(|e| {
-                e.target.pid == p.pid
-                    && p.details.created_filetime == Some(e.target.created_filetime)
+        // Parents as (pid, creation time), so exited targets can be seeds too.
+        let mut frontier: Vec<(u32, Option<u64>)> = self
+            .entries
+            .iter()
+            .map(|e| (e.target.pid, Some(e.target.created_filetime)))
+            .collect();
+        let mut seen: HashSet<(u32, Option<u64>)> = frontier.iter().copied().collect();
+        let reused_by_parent_of = |pid: u32, created: Option<u64>, c: &Process| {
+            s.processes.iter().any(|q| {
+                q.pid == pid
+                    && q.details.created_filetime != created
+                    && matches!((q.details.created_filetime, c.details.created_filetime),
+                        (Some(q), Some(c)) if q <= c)
             })
         };
-        let mut frontier: Vec<&Process> = s.processes.iter().filter(|p| is_target(p)).collect();
-        let mut seen: HashSet<(u32, Option<u64>)> = frontier
-            .iter()
-            .map(|p| (p.pid, p.details.created_filetime))
-            .collect();
         let mut out = Vec::new();
-        while let Some(parent) = frontier.pop() {
+        while let Some((pid, created)) = frontier.pop() {
             for c in &s.processes {
-                if c.parent_pid != parent.pid
-                    || !valid_parent(parent, c)
+                let born_after = match (created, c.details.created_filetime) {
+                    (Some(p), Some(c)) => p <= c,
+                    _ => true,
+                };
+                if c.parent_pid != pid
+                    || c.pid == pid
+                    || !born_after
+                    || reused_by_parent_of(pid, created, c)
                     || !seen.insert((c.pid, c.details.created_filetime))
                 {
                     continue;
                 }
-                frontier.push(c);
+                frontier.push((c.pid, c.details.created_filetime));
                 let low = matches!(
                     c.details.priority,
                     Some(Priority::BelowNormal | Priority::Idle)
@@ -543,8 +556,11 @@ impl Store for FileStore {
             .map_err(Self::io)?;
         f.sync_all().map_err(Self::io)?;
         drop(f);
-        // ponytail: std rename = MoveFileExW(REPLACE_EXISTING), atomic on NTFS but
-        // without MOVEFILE_WRITE_THROUGH; add it if crash tests on real disks demand.
+        // std rename = MoveFileExW(REPLACE_EXISTING): atomic on NTFS, but without
+        // MOVEFILE_WRITE_THROUGH. Durable against a process crash (the OS still
+        // runs and completes it). After power loss the rename may be lost, which
+        // is harmless: priorities live in process memory, so every target is gone
+        // and recovery marks it target_exited. Threat model VIB-8, review R2.
         std::fs::rename(&tmp, self.path()).map_err(Self::io)
     }
 

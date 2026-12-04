@@ -1,6 +1,6 @@
 # Threat model — VIB-8 (first real action)
 
-Status: **approved by the maintainer (2026-12-03)**, decisions in section 7. VIB-8a implemented as **experimental** in VIB-13 (T1, T2, T5, T8, T9, T14 controls and section 5 items 1–2, except the T12 VM test); section 5 item 3 done for process kills on the CI runner (D6, `crates/core/tests/crash.rs`; hard power-off not possible there); item 4 done by the maintainer (one rule, Notepad, apply/status/restore). Still open: the independent review (D4), so the action stays out of releases (D7). Written against the code merged from PRs #4 (planner), #5 (journal) and #6 (status). Risk class: **high** (GOVERNANCE: priority changes).
+Status: **approved by the maintainer (2026-12-03)**, decisions in section 7. VIB-8a implemented as **experimental** in VIB-13 (T1, T2, T5, T8, T9, T14 controls and section 5 items 1–2, except the T12 VM test); section 5 item 3 done for process kills on the CI runner (D6, `crates/core/tests/crash.rs`; hard power-off not possible there); item 4 done by the maintainer (one rule, Notepad, apply/status/restore). Independent review (D4): the maintainer is the reviewer (the code author is the AI agent); **approved 2026-12-03** after one round (section 8). The action is still out of releases until the maintainer decides to ship it (D7) and the gain benchmark (PRD F12) is done. Written against the code merged from PRs #4 (planner), #5 (journal) and #6 (status). Risk class: **high** (GOVERNANCE: priority changes).
 
 ## 1. Proposed scope
 
@@ -88,6 +88,58 @@ Recorded 2026-12-03: the maintainer accepted every recommendation below.
 |---|---|---|
 | D6 | D5 alternative: use the GitHub-hosted Windows runner (a fresh VM destroyed after each job) as the disposable VM for the kill-at-random-points runs | **Approved.** Hard power-off cannot be simulated there; it stays a documented limitation |
 | D7 | Release without a named independent reviewer | **Pre-release only, without the action**: the action is behind the `experimental-actions` Cargo feature, off by default; release builds contain no write API (checked in CI) |
+
+## 8. Independent review (D4), first round
+
+The maintainer reviewed the code and the CI logs of commit `be8dece` (50/50 crash runs recovered, 19 of them between intermediate steps) and asked five questions before approving. Answers below; "residual" means a risk the Windows API does not let us remove.
+
+**Outcome (2026-12-03): the maintainer approved the answers and accepted the residual risks in R1, R2, R4 and R5.**
+
+### R1. Race between `GetPriorityClass` and `SetPriorityClass`
+
+- **What is fixed:** both calls go through one handle, opened after the identity check (creation time, not exited, path). The handle pins the process object, so the *process* cannot change between the two calls (T1/T2).
+- **What is not:** the *value*. Another program can change the priority after our read and before our write; our write then overwrites it. Windows has no compare-and-set for the priority class and no lock on it.
+- **Options considered:**
+  - Read again after the write: it only detects changes made *after* the write, and could not undo safely anyway. Rejected (adds code, removes no risk).
+  - Suspend the target around the two calls: a stronger intervention than the change itself, and it does not stop a third program from writing. Rejected.
+- **Residual, accepted.** The window is two consecutive system calls. The worst outcome is bounded: apply only ever writes `below_normal`, restore only writes `normal` (the value the process had when the user consented); nothing is ever raised above normal. The overwritten program can set its value again.
+
+### R2. `MOVEFILE_WRITE_THROUGH` for the journal
+
+`FileStore::save` writes a temp file, flushes it (`sync_all` = `FlushFileBuffers`), then renames it over the journal (`MoveFileExW(MOVEFILE_REPLACE_EXISTING)`, atomic on NTFS, without `MOVEFILE_WRITE_THROUGH`).
+
+| Event | What survives | Effect |
+|---|---|---|
+| VibeBooster killed or crashes | The OS keeps running and finishes the rename. The journal is the old or the new version, never a mix | Covered: this is what the 50 crash runs test |
+| Power loss / hard reset | The rename may be lost (old journal on disk), or a `clear` may be lost (stale journal) | **Harmless:** a priority class lives in process memory. After power loss every target is gone; recovery sees a different creation time and marks each entry `target_exited`, then closes the session |
+| Hibernate / sleep | Memory, processes and the file cache are kept together | Same as no event |
+
+- **Decision: not added.** It would protect journal durability only in the one case where the journal no longer guards anything (no lowered process survives power loss). Adding it also needs a new `unsafe` FFI wrapper (std does not expose the flag). The temp-file flush already prevents a torn journal.
+- **Not tested:** a real hard power-off (the CI runner cannot do it, D6). The argument above does not depend on it.
+
+### R3. Children that inherit the lowered priority
+
+- **Windows behaviour:** a process started by an `IDLE` or `BELOW_NORMAL` process gets that class, unless its creator asks for another one.
+- **Restore** changes only the targets it lowered (D3). Children are never changed.
+- **Report:** after `restore`, VibeBooster lists running descendants started after the session began that still run below normal.
+  - Before this review, children of a target that had **already exited** were missed. **Fixed:** the journal keeps the target's PID and creation time, so the search starts from it even when it is gone. Test: `reports_children_of_an_exited_target_but_not_after_pid_reuse`.
+  - PID reuse: if a newer process now holds that PID and was already running when the child started, the child belongs to it and is not listed.
+- **Residual, accepted:** descendants of an *exited child* are not found (its identity was never recorded); a child that changed its own priority is indistinguishable from an inherited one, so it may be listed. Report only, nothing is changed, so either case costs at most one line too many or too few.
+
+### R4. Recovering a `pending` entry whose priority equals the expected value
+
+After a crash between "intent saved" and "outcome saved", recovery reads the real priority. If it already equals `expected` (`below_normal`), two histories look identical: we applied it, or another program set the same value in that window. Windows keeps no record of who set a priority.
+
+- **Decision:** treat it as **applied**, so restore puts it back to `normal`.
+- **Why this direction:** the alternative (conflict, leave as is) would, in the far more likely case, leave our own change in place for good, which is exactly the failure T6 exists to prevent. The chosen error, in the rare case, restores the process to the value it had when the user consented, never higher.
+- **Residual, accepted.** It needs a crash *and* a foreign change to the same value within one apply step (a journal write plus two system calls).
+
+### R5. Protection at the moment of application
+
+- **Flow:** plan, consent, then a **fresh scan** and a **fresh protection set**, `revalidate` (protected, exited, path, priority), then `apply`, then the handle-level identity check right before `SetPriorityClass`.
+- **Why that holds:** almost every protection reason depends on facts that cannot change for the same process: image name and path, session, the Windows directory, VibeBooster itself, and *descendant of* a workspace process (a parent is fixed at creation). The handle check guarantees it is the same process.
+- **One reason can change:** *ancestor of* a workspace process. If the target starts a terminal or editor in the short time between the fresh scan and the write, it would now be protected but is still lowered.
+- **Residual, accepted.** Re-scanning before each write would only shrink this window, not close it: the same thing can happen one second after apply, for the whole session. That case is the T9 situation (the new child inherits below normal and is listed after restore), and `restore` is one command.
 
 ## References
 
