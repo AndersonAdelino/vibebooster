@@ -1,6 +1,6 @@
 # Threat model VIB-8c: EcoQoS action
 
-Status: **proposal, awaiting maintainer decisions (section 6)**. Nothing implemented. Builds on VIB-8 (priority action): same consent, journal, protection and identity controls. Risk class: **high** (GOVERNANCE: changes another process's scheduling).
+Status: **approved by the maintainer (2026-12-04)**: G1-G4 accepted as recommended. Implementation in progress. Builds on VIB-8 (priority action): same consent, journal, protection and identity controls. Risk class: **high** (GOVERNANCE: changes another process's scheduling).
 
 ## 1. Scope
 
@@ -57,3 +57,5 @@ Automatic EcoQoS, any target outside the user's session, timer resolution, memor
 | G2 | Only `default → eco`; never override an app's own choice | Yes |
 | G3 | Journal v2 that still reads v1 | Yes |
 | G4 | Ship only after the benchmark (E7) and your review | Yes; if there is no gain on your machine, say so and keep it experimental |
+
+Outcome: all four **approved** as recommended (2026-12-04).
