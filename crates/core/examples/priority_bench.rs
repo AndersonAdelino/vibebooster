@@ -120,16 +120,24 @@ mod win {
         }
         let reps: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(5);
 
-        let me = Win32Source::default().probe(std::process::id()).expect("probe self");
+        let me = Win32Source::default()
+            .probe(std::process::id())
+            .expect("probe self");
         if me.priority != Some(Priority::Normal) {
-            eprintln!("bench must run at normal priority (now {:?}); aborting.", me.priority);
+            eprintln!(
+                "bench must run at normal priority (now {:?}); aborting.",
+                me.priority
+            );
             std::process::exit(2);
         }
         let dir = std::env::temp_dir().join(format!("vb-bench-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut act = Win32Actuator::default();
 
-        println!("logical CPUs: {}, reps: {reps}, work/thread: {WORK}", cpus());
+        println!(
+            "logical CPUs: {}, reps: {reps}, work/thread: {WORK}",
+            cpus()
+        );
         println!("rep  idle_s  baseline_s  active_s  restored_s");
         let mut cols: [Vec<f64>; 4] = Default::default();
         for rep in 1..=reps {
