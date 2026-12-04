@@ -1,0 +1,35 @@
+# Priority action benchmark (PRD F12)
+
+Gain of `boost --experimental` (normal to below normal) under **synthetic** CPU contention. It shows what the action can do when a background process competes for the CPU; it is not a claim about any real workload.
+
+## Method
+
+`crates/core/examples/priority_bench.rs`, run with
+`cargo run --release -p vibebooster-core --example priority_bench 5`.
+
+- The bench starts its own **hog** (itself with `--hog`): one busy thread per logical CPU, normal priority.
+- It times a fixed **foreground** job (one thread per logical CPU, fixed iterations) in four phases: **idle** (no hog), **baseline** (hog normal), **active** (hog lowered through the real `apply` + `Win32Actuator`), **restored** (after the real `restore`, priority checked back at normal).
+- 5 repetitions; the median is reported. Journal in a temp dir. No other process is touched; the hog is killed at the end.
+- The bench refuses to run if it is not at normal priority itself.
+
+## Result: 2026-12-03, maintainer's notebook (run approved by the maintainer)
+
+Environment: Intel Core i5-10210U (4 cores / 8 threads), 19.8 GB RAM, Windows 11 Home build 26300, on AC power, Rust 1.100.1, release build at commit of this change.
+
+| Rep | Idle (s) | Baseline (s) | Active (s) | Restored (s) |
+|---|---|---|---|---|
+| 1 | 2.05 | 4.94 | 2.70 | 4.68 |
+| 2 | 2.43 | 5.16 | 3.41 | 6.04 |
+| 3 | 5.00 | 5.69 | 3.43 | 4.30 |
+| 4 | 2.67 | 4.44 | 1.85 | 3.77 |
+| 5 | 2.18 | 4.36 | 2.32 | 3.95 |
+| **Median** | **2.43** | **4.94** | **2.70** | **4.30** |
+
+- Foreground time, active vs baseline (medians): **-45%**. Active is close to idle: the lowered hog mostly yields the CPU.
+- Restored returns to baseline-like times: `restore` removes the effect.
+- Noise: rep 3 idle (5.00 s) is an outlier, likely other activity on the machine; laptop turbo and thermals also vary. One machine, one run: not a general figure.
+
+## Limits
+
+- Synthetic and CPU-only. Real gains depend on whether a lowered process actually competes for the CPU; with an idle background there is nothing to gain. Memory, disk and GPU are not affected by this action.
+- `below_normal` does not stop the process: it still runs whenever the CPU has spare time.
