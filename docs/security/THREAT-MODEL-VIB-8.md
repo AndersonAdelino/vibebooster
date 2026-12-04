@@ -1,6 +1,6 @@
 # Threat model — VIB-8 (first real action)
 
-Status: **approved by the maintainer (2026-12-03)**, decisions in section 7. VIB-8a implemented as **experimental** in VIB-13 (T1, T2, T5, T8, T9, T14 controls and section 5 items 1–2, except the T12 VM test); section 5 item 3 done for process kills on the CI runner (D6, `crates/core/tests/crash.rs`; hard power-off not possible there); item 4 done by the maintainer (one rule, Notepad, apply/status/restore). Independent review (D4): the maintainer is the reviewer (the code author is the AI agent); first round answered in section 8, still open, so the action stays out of releases (D7). Written against the code merged from PRs #4 (planner), #5 (journal) and #6 (status). Risk class: **high** (GOVERNANCE: priority changes).
+Status: **approved by the maintainer (2026-12-03)**, decisions in section 7. VIB-8a implemented as **experimental** in VIB-13 (T1, T2, T5, T8, T9, T14 controls and section 5 items 1–2, except the T12 VM test); section 5 item 3 done for process kills on the CI runner (D6, `crates/core/tests/crash.rs`; hard power-off not possible there); item 4 done by the maintainer (one rule, Notepad, apply/status/restore). Independent review (D4): the maintainer is the reviewer (the code author is the AI agent); **approved 2026-12-03** after one round (section 8). The action is still out of releases until the maintainer decides to ship it (D7) and the gain benchmark (PRD F12) is done. Written against the code merged from PRs #4 (planner), #5 (journal) and #6 (status). Risk class: **high** (GOVERNANCE: priority changes).
 
 ## 1. Proposed scope
 
@@ -91,7 +91,9 @@ Recorded 2026-12-03: the maintainer accepted every recommendation below.
 
 ## 8. Independent review (D4), first round
 
-The maintainer reviewed the code and the CI logs of commit `be8dece` (50/50 crash runs recovered, 19 of them between intermediate steps) and asked five questions before approving. The action stays experimental until the review is closed. Answers below; "residual" means a risk the Windows API does not let us remove.
+The maintainer reviewed the code and the CI logs of commit `be8dece` (50/50 crash runs recovered, 19 of them between intermediate steps) and asked five questions before approving. Answers below; "residual" means a risk the Windows API does not let us remove.
+
+**Outcome (2026-12-03): the maintainer approved the answers and accepted the residual risks in R1, R2, R4 and R5.**
 
 ### R1. Race between `GetPriorityClass` and `SetPriorityClass`
 
