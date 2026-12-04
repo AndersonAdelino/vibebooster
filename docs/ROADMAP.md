@@ -17,6 +17,7 @@ Sem datas inventadas. Avançar por gates, não por quantidade de features.
 
 - **Entra:** scanner, proteção, dry-run, status, `diagnose`, GUI egui + tray, benchmark, pacote de release (SBOM, SHA-256, changelog).
 - **Pré-release sem ação:** `boost --experimental`/`restore` só em build de desenvolvedor (feature `experimental-actions`) até existir revisor independente (D4/D7 no threat model VIB-8).
+- **v0.1.0-alpha.2 (2026-12-03):** revisão independente aprovada (D4) e benchmark feito (docs/BENCHMARK.md); a CLI passa a incluir a ação (D8). A GUI continua somente leitura.
 - **Fica para depois:** serviços + helper elevado (VIB-14), Memory Watchdog (VIB-11), EcoQoS, encerramento gracioso, perfis.
 - Benchmark de ganho (PRD F12) não se aplica a esta pré-release: ela não tem ação. Obrigatório antes de uma release com ação.
 - Testes de crash: runner Windows do GitHub como VM descartável (D6).

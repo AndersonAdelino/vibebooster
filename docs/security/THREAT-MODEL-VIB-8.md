@@ -1,6 +1,6 @@
 # Threat model — VIB-8 (first real action)
 
-Status: **approved by the maintainer (2026-12-03)**, decisions in section 7. VIB-8a implemented as **experimental** in VIB-13 (T1, T2, T5, T8, T9, T14 controls and section 5 items 1–2, except the T12 VM test); section 5 item 3 done for process kills on the CI runner (D6, `crates/core/tests/crash.rs`; hard power-off not possible there); item 4 done by the maintainer (one rule, Notepad, apply/status/restore). Independent review (D4): the maintainer is the reviewer (the code author is the AI agent); **approved 2026-12-03** after one round (section 8). The action is still out of releases until the maintainer decides to ship it (D7) and the gain benchmark (PRD F12) is done. Written against the code merged from PRs #4 (planner), #5 (journal) and #6 (status). Risk class: **high** (GOVERNANCE: priority changes).
+Status: **approved by the maintainer (2026-12-03)**, decisions in section 7. VIB-8a implemented as **experimental** in VIB-13 (T1, T2, T5, T8, T9, T14 controls and section 5 items 1–2, except the T12 VM test); section 5 item 3 done for process kills on the CI runner (D6, `crates/core/tests/crash.rs`; hard power-off not possible there); item 4 done by the maintainer (one rule, Notepad, apply/status/restore). Independent review (D4): the maintainer is the reviewer (the code author is the AI agent); **approved 2026-12-03** after one round (section 8). Shipped in the v0.1.0-alpha.2 CLI (D8) after the gain benchmark (docs/BENCHMARK.md). Written against the code merged from PRs #4 (planner), #5 (journal) and #6 (status). Risk class: **high** (GOVERNANCE: priority changes).
 
 ## 1. Proposed scope
 
@@ -87,6 +87,7 @@ Recorded 2026-12-03: the maintainer accepted every recommendation below.
 | # | Decision | Outcome |
 |---|---|---|
 | D6 | D5 alternative: use the GitHub-hosted Windows runner (a fresh VM destroyed after each job) as the disposable VM for the kill-at-random-points runs | **Approved.** Hard power-off cannot be simulated there; it stays a documented limitation |
+| D8 | Ship the action after the review (D4 approved, section 8) and the gain benchmark (docs/BENCHMARK.md) | **Approved for v0.1.0-alpha.2**: the release CLI is built with `experimental-actions`; the GUI stays read-only; the release workflow checks both. Supersedes D7 from that version on |
 | D7 | Release without a named independent reviewer | **Pre-release only, without the action**: the action is behind the `experimental-actions` Cargo feature, off by default; release builds contain no write API (checked in CI) |
 
 ## 8. Independent review (D4), first round

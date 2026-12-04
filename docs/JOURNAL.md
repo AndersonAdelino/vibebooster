@@ -49,7 +49,7 @@ Children of a process at `below_normal` start at `below_normal` too (Windows rul
 
 ## CLI
 
-Both commands exist only with the `experimental-actions` Cargo feature (off by default). The default build, used for every release, links no write API; CI checks that `SetPriorityClass` is absent from it. In that build, `boost --experimental` and `restore` exit `2` with an explanation.
+Both commands exist only with the `experimental-actions` Cargo feature (off by default). Release builds turn it on for the CLI since v0.1.0-alpha.2 (threat model D8); the GUI never has it. CI checks that the default build contains no `SetPriorityClass`, and the release workflow checks that only `vibebooster.exe` does. Without the feature, `boost --experimental` and `restore` exit `2` with an explanation.
 
 - `vibebooster boost --experimental [--rules <file>]`: requires an interactive console (stdin and stdout are terminals); no `--yes`, no `--json`. Refuses if a session is open. Scans, plans, prints the warning (CPU only; children inherit; how to undo), asks `[y/N]` per proposal (only `y`/`yes` counts; EOF stops), then re-scans, re-protects and `revalidate`s each approved item before `apply` under `SessionLock`.
 - `vibebooster restore`: takes the lock, runs `restore`, prints each entry and the inherited-priority report. Exit `1` if something is still open (run again).
@@ -63,9 +63,9 @@ Both commands exist only with the `experimental-actions` Cargo feature (off by d
 
 ## Not done
 
-- **Release blocker** (threat model, section 7): independent human review (D4, no reviewer named). Until then the action stays out of release builds (D7).
+- Independent review (D4): approved by the maintainer on 2026-12-03 (threat model, section 8).
 - Hard power-off is not tested (cannot be simulated on the runner, D6). Process kills are.
-- Elevated-target denial (T12) is not tested: needs a VM. Children of a target that already exited are not found by the T9 report.
+- Elevated-target denial (T12) is not tested: needs a VM.
 - The interactive `boost --experimental` flow itself has no automated end-to-end test (needs a console); its parts are tested separately.
 - No history of closed sessions (B09 History).
 - Machine-wide actions (services) would need an ACL-protected location and the elevated helper; out of scope.

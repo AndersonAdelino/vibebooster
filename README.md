@@ -42,7 +42,7 @@ VibeBooster é um utilitário desktop open source para Windows que reduz a compe
 
 ## Desenvolvimento
 
-Windows 11 x64 prioritário, Rust 1.100.1 (fixado em `rust-toolchain.toml`) com target MSVC; Windows 10 22H2 apenas compatibilidade de melhor esforço. Estado atual: `scan`, `boost --dry-run` e `status` são somente leitura; a única ação é `boost --experimental` (prioridade normal para abaixo do normal, só após confirmação por item, desfeita com `restore`), presente apenas com `--features experimental-actions`. Detalhes em [docs/SCANNER.md](docs/SCANNER.md), [docs/PROTECTION.md](docs/PROTECTION.md) e [docs/PLANNER.md](docs/PLANNER.md).
+Windows 11 x64 prioritário, Rust 1.100.1 (fixado em `rust-toolchain.toml`) com target MSVC; Windows 10 22H2 apenas compatibilidade de melhor esforço. Estado atual: `scan`, `boost --dry-run` e `status` são somente leitura; a única ação é `boost --experimental` (prioridade normal para abaixo do normal, só após confirmação por item, desfeita com `restore`), presente com `--features experimental-actions` e incluída na CLI das releases desde a v0.1.0-alpha.2 (a GUI continua somente leitura). Detalhes em [docs/SCANNER.md](docs/SCANNER.md), [docs/PROTECTION.md](docs/PROTECTION.md) e [docs/PLANNER.md](docs/PLANNER.md).
 
 ```powershell
 cargo fmt --all -- --check
