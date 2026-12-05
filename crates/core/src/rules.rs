@@ -24,6 +24,10 @@ pub enum Action {
     LowerPriority,
     /// Default → EcoQoS (execution-speed power throttling).
     Eco,
+    /// Running → stopped, for the session (threat model VIB-8b). Needs the
+    /// elevated helper; `match_name` is the service name and `match_path` its
+    /// executable.
+    StopService,
 }
 
 impl Action {
@@ -31,11 +35,12 @@ impl Action {
         match self {
             Self::LowerPriority => "lower_priority",
             Self::Eco => "eco",
+            Self::StopService => "stop_service",
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        [Self::LowerPriority, Self::Eco]
+        [Self::LowerPriority, Self::Eco, Self::StopService]
             .into_iter()
             .find(|a| a.as_str() == s)
     }
@@ -45,6 +50,7 @@ impl Action {
         match self {
             Self::LowerPriority => d.priority.map(crate::Setting::Priority),
             Self::Eco => d.qos.map(crate::Setting::Qos),
+            Self::StopService => None,
         }
     }
 
@@ -57,7 +63,16 @@ impl Action {
                 Setting::Priority(Priority::BelowNormal),
             ),
             Self::Eco => (Setting::Qos(Qos::Default), Setting::Qos(Qos::Eco)),
+            Self::StopService => (
+                Setting::Service(crate::ServiceState::Running),
+                Setting::Service(crate::ServiceState::Stopped),
+            ),
         }
+    }
+
+    /// Acts on a process through the per-user journal (not a service).
+    pub fn is_process_action(self) -> bool {
+        !matches!(self, Self::StopService)
     }
 }
 
@@ -223,8 +238,16 @@ fn validate(r: &Rule, t: &Table, earlier: &[Rule]) -> Result<(), RulesError> {
         ));
     }
     let file = r.match_path.rsplit('\\').next().unwrap_or("");
-    if !file.eq_ignore_ascii_case(&r.match_name) {
+    // For processes the name is the exe file name; for services it is the
+    // service name, and the path is its executable (any file name).
+    if r.action.is_process_action() && !file.eq_ignore_ascii_case(&r.match_name) {
         return Err(err("match_path", "match_path must end with match_name"));
+    }
+    if !r.action.is_process_action() && !file.to_ascii_lowercase().ends_with(".exe") {
+        return Err(err(
+            "match_path",
+            "match_path must be the service executable (.exe)",
+        ));
     }
     if r.reason.trim().is_empty() {
         return Err(err("reason", "reason must not be empty"));

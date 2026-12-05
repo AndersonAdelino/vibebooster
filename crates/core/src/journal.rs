@@ -253,7 +253,8 @@ pub fn apply<S: Store, A: Actuator>(
             continue;
         };
         // Never write an entry that `journal_from_json` would reject (T5).
-        if (*from, *to) != item.action.transition() {
+        // Services go through the elevated helper and the machine journal (VIB-8b).
+        if !item.action.is_process_action() || (*from, *to) != item.action.transition() {
             continue;
         }
         let i = j.entries.len();
@@ -439,6 +440,9 @@ fn entry_from(v: &Value, version: u64) -> Result<Entry, JournalError> {
     let action = Action::parse(&str_of(o, "action")?).ok_or_else(|| bad("unknown action"))?;
     if version == 1 && action != Action::LowerPriority {
         return Err(bad("action not valid in a v1 journal"));
+    }
+    if !action.is_process_action() {
+        return Err(bad("service entries belong to the machine journal"));
     }
     let error = match o.get("error") {
         Some(Value::Null) => None,

@@ -175,6 +175,7 @@ mod tests {
                 p(8, "secretproject.exe", r"C:\Users\alice\secretproject.exe"),
             ],
             services: Ok(vec![]),
+            service_configs: Vec::new(),
             scanner_cost: SelfCost::default(),
         }
     }

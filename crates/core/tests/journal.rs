@@ -50,6 +50,7 @@ impl Actuator for Procs {
         Ok(match action {
             Action::LowerPriority => Setting::Priority(self.prio[&k]),
             Action::Eco => Setting::Qos(self.qos.get(&k).copied().unwrap_or(Qos::Default)),
+            Action::StopService => return Err(ActError::Other(87)),
         })
     }
     fn write(&mut self, t: &Target, from: Setting, to: Setting) -> Result<(), ActError> {
@@ -60,6 +61,7 @@ impl Actuator for Procs {
         let action = match to {
             Setting::Priority(_) => Action::LowerPriority,
             Setting::Qos(_) => Action::Eco,
+            Setting::Service(_) => return Err(ActError::Other(87)),
         };
         if self.read(t, action)? != from {
             return Err(ActError::Changed);
@@ -71,6 +73,7 @@ impl Actuator for Procs {
             Setting::Qos(q) => {
                 self.qos.insert(k, q);
             }
+            Setting::Service(_) => unreachable!(),
         }
         self.writes += 1;
         Ok(())

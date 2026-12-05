@@ -74,11 +74,21 @@ pub fn run_boost(o: &Opts) -> ExitCode {
         return ExitCode::from(1);
     }
     let s = match scan(o) {
-        Ok(s) => s,
+        Ok(s) => crate::with_service_configs(s, &rules),
         Err(code) => return code,
     };
     let plan = vibebooster_core::plan(&s, &vibebooster_core::protect(&s), &rules);
     let mut proposed: Vec<&PlanItem> = plan.proposed().collect();
+    proposed.retain(|i| {
+        let svc = !i.action.is_process_action();
+        if svc {
+            println!(
+                "  skipped [{}]: stop_service needs the elevated helper, not available yet",
+                i.rule_id
+            );
+        }
+        !svc
+    });
     if !cfg!(feature = "experimental-eco") {
         proposed.retain(|i| {
             let eco = i.action == vibebooster_core::Action::Eco;

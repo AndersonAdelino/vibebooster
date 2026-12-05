@@ -52,6 +52,7 @@ pub fn snapshot(rows: &[Row]) -> Snapshot {
         },
         processes: rows.iter().copied().map(proc).collect(),
         services: Ok(vec![]),
+        service_configs: Vec::new(),
         scanner_cost: SelfCost::default(),
     }
 }

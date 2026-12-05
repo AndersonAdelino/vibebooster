@@ -11,7 +11,8 @@
 
 use crate::{
     ActError, Action, Actuator, ApiError, CpuTimes, Memory, Priority, ProbeError, ProcessDetails,
-    ProcessEntry, Qos, SelfCost, Service, ServiceState, Setting, Source, Target,
+    ProcessEntry, Qos, Rule, SelfCost, Service, ServiceConfig, ServiceState, Setting, Snapshot,
+    Source, StartType, Target,
 };
 use std::mem::size_of;
 use std::ptr;
@@ -29,9 +30,12 @@ use windows_sys::Win32::System::ProcessStatus::{
 };
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Services::{
-    CloseServiceHandle, ENUM_SERVICE_STATUS_PROCESSW, EnumServicesStatusExW, OpenSCManagerW,
-    SC_ENUM_PROCESS_INFO, SC_HANDLE, SC_MANAGER_ENUMERATE_SERVICE, SERVICE_STATE_ALL,
-    SERVICE_WIN32, SERVICE_WIN32_SHARE_PROCESS,
+    CloseServiceHandle, ENUM_SERVICE_STATUS_PROCESSW, ENUM_SERVICE_STATUSW, EnumDependentServicesW,
+    EnumServicesStatusExW, OpenSCManagerW, OpenServiceW, QUERY_SERVICE_CONFIGW,
+    QueryServiceConfigW, SC_ENUM_PROCESS_INFO, SC_HANDLE, SC_MANAGER_CONNECT,
+    SC_MANAGER_ENUMERATE_SERVICE, SERVICE_ACTIVE, SERVICE_ENUMERATE_DEPENDENTS,
+    SERVICE_QUERY_CONFIG, SERVICE_STATE_ALL, SERVICE_WIN32, SERVICE_WIN32_OWN_PROCESS,
+    SERVICE_WIN32_SHARE_PROCESS,
 };
 use windows_sys::Win32::System::SystemInformation::{
     GetSystemTimeAsFileTime, GetSystemWindowsDirectoryW, GlobalMemoryStatusEx, MEMORYSTATUSEX,
@@ -274,6 +278,8 @@ fn setting_of(h: &Handle, action: Action) -> Result<Setting, ActError> {
         Action::Eco => qos_of(h.0)
             .map(Setting::Qos)
             .ok_or_else(|| ActError::Other(last_error())),
+        // Not a process setting: services go through the elevated helper.
+        Action::StopService => Err(ActError::Other(ERROR_INVALID_PARAMETER)),
     }
 }
 
@@ -303,6 +309,7 @@ impl Actuator for Win32Actuator {
             // SAFETY: handle has PROCESS_SET_INFORMATION, required by SetPriorityClass.
             Setting::Priority(p) => (unsafe { SetPriorityClass(h.0, p.raw()) }) != 0,
             Setting::Qos(q) => set_qos(h.0, q),
+            Setting::Service(_) => unreachable!("rejected above"),
         };
         if !ok {
             return Err(match last_error() {
@@ -312,6 +319,87 @@ impl Actuator for Win32Actuator {
         }
         Ok(())
     }
+}
+
+/// Reads the configuration of every service named by an enabled `stop_service`
+/// rule into `s.service_configs`. Query-only rights (`SC_MANAGER_CONNECT`,
+/// `SERVICE_QUERY_CONFIG | SERVICE_ENUMERATE_DEPENDENTS`); unreadable services
+/// are left out (the planner then skips them as unknown).
+pub fn add_service_configs(s: &mut Snapshot, rules: &[Rule]) {
+    let names: Vec<&str> = rules
+        .iter()
+        .filter(|r| r.enabled && r.action == Action::StopService)
+        .map(|r| r.match_name.as_str())
+        .collect();
+    if names.is_empty() {
+        return;
+    }
+    // SAFETY: null machine/database = local active database; connect-only right.
+    let scm = unsafe { OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_CONNECT) };
+    if scm.is_null() {
+        return;
+    }
+    let scm = ScHandle(scm);
+    for name in names {
+        if let Some(c) = service_config(&scm, name, s.windows_dir.as_deref()) {
+            s.service_configs.push(c);
+        }
+    }
+}
+
+fn service_config(scm: &ScHandle, name: &str, windows_dir: Option<&str>) -> Option<ServiceConfig> {
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    // SAFETY: valid SCM handle and NUL-terminated name; query-only rights.
+    let h = unsafe {
+        OpenServiceW(
+            scm.0,
+            wide.as_ptr(),
+            SERVICE_QUERY_CONFIG | SERVICE_ENUMERATE_DEPENDENTS,
+        )
+    };
+    if h.is_null() {
+        return None;
+    }
+    let h = ScHandle(h);
+    // u64 storage keeps the buffer aligned for the struct.
+    let mut buf = vec![0u64; 8 * 1024 / 8];
+    let mut needed = 0u32;
+    // SAFETY: `buf` is valid for 8 KiB (the documented maximum config size).
+    let ok =
+        unsafe { QueryServiceConfigW(h.0, buf.as_mut_ptr().cast(), 8 * 1024, &mut needed) } != 0;
+    if !ok {
+        return None;
+    }
+    // SAFETY: the API wrote a QUERY_SERVICE_CONFIGW at the start of `buf`; its
+    // string pointers point into `buf`, which outlives these reads.
+    let cfg = unsafe { &*buf.as_ptr().cast::<QUERY_SERVICE_CONFIGW>() };
+    // SAFETY: API-provided NUL-terminated string inside `buf` (or null).
+    let image = unsafe { pwstr_to_string(cfg.lpBinaryPathName) };
+    Some(ServiceConfig {
+        name: name.to_string(),
+        binary_path: crate::service_exe(&image, windows_dir),
+        start_type: StartType::from_raw(cfg.dwStartType),
+        own_process: cfg.dwServiceType & SERVICE_WIN32_OWN_PROCESS != 0
+            && cfg.dwServiceType & SERVICE_WIN32_SHARE_PROCESS == 0,
+        running_dependents: running_dependents(&h),
+    })
+}
+
+fn running_dependents(h: &ScHandle) -> Option<u32> {
+    let mut buf = vec![0u64; 64 * 1024 / 8];
+    let (mut needed, mut count) = (0u32, 0u32);
+    // SAFETY: `buf` is valid for 64 KiB; out-pointers are live.
+    let ok = unsafe {
+        EnumDependentServicesW(
+            h.0,
+            SERVICE_ACTIVE,
+            buf.as_mut_ptr().cast::<ENUM_SERVICE_STATUSW>(),
+            64 * 1024,
+            &mut needed,
+            &mut count,
+        )
+    } != 0;
+    ok.then_some(count)
 }
 
 /// Returns (creation, exit, kernel+user) FILETIME ticks.
