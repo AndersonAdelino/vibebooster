@@ -31,19 +31,10 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
-/// target/<profile>/vb-test-service.exe, next to this test's `deps` folder.
+/// Built by CI with `cargo build -p vb-test-service`; CI passes its path.
 fn service_exe() -> PathBuf {
-    let me = std::env::current_exe().unwrap();
-    let p = me
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("vb-test-service.exe");
-    assert!(
-        p.exists(),
-        "build it first: cargo build -p vb-test-service ({p:?})"
-    );
+    let p = PathBuf::from(std::env::var("VB_TEST_SERVICE_EXE").expect("VB_TEST_SERVICE_EXE"));
+    assert!(p.is_absolute() && p.exists(), "{p:?}");
     p
 }
 

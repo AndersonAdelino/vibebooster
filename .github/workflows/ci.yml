@@ -59,6 +59,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           cargo build -p vb-test-service --locked
+          $env:VB_TEST_SERVICE_EXE = (Resolve-Path target/debug/vb-test-service.exe).Path
           cargo test -p vibebooster-core --test service_actuator --locked -- --nocapture --test-threads=1
       - name: Binary size
         shell: pwsh
