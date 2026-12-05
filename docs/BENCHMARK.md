@@ -49,7 +49,7 @@ Same method, `priority_bench 5 eco`: the hog is moved to EcoQoS instead of below
 
 ## Stopping a service (`stop_service`): 2026-12-05, same notebook (run approved by the maintainer)
 
-`service_bench Tailscale "C:\Program Files\Tailscale	ailscaled.exe" 5`, elevated (UAC accepted by the maintainer). Tailscale was the only running third-party, own-process service on this machine that passes the VIB-8b rules. Each rep: measure with the service running, stop it through the real machine journal, wait 8 s, measure, `restore`, wait 8 s, measure. Values in MiB.
+`service_bench Tailscale "C:\Program Files\Tailscale\tailscaled.exe" 5`, elevated (UAC accepted by the maintainer). Tailscale was the only running third-party, own-process service on this machine that passes the VIB-8b rules. Each rep: measure with the service running, stop it through the real machine journal, wait 8 s, measure, `restore`, wait 8 s, measure. Values in MiB.
 
 | Rep | Commit running | Commit stopped | Commit back | Available running | Available stopped | Available back | Service private |
 |---|---|---|---|---|---|---|---|
