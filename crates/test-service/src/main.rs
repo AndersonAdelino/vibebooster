@@ -69,7 +69,8 @@ mod win {
         _context: *mut c_void,
     ) -> u32 {
         if control == SERVICE_CONTROL_STOP {
-            set(SERVICE_STOP_PENDING, 0);
+            // Like many real services (a VPN service in the VIB-8b benchmark):
+            // accept the stop but keep reporting `running` for a while.
             // SAFETY: event handle created in service_main before the handler
             // was registered.
             unsafe { SetEvent(STOP.load(Ordering::SeqCst)) };
@@ -88,6 +89,9 @@ mod win {
         set(SERVICE_RUNNING, SERVICE_ACCEPT_STOP);
         // SAFETY: valid event handle.
         unsafe { WaitForSingleObject(stop, INFINITE) };
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        set(SERVICE_STOP_PENDING, 0);
+        std::thread::sleep(std::time::Duration::from_millis(500));
         set(SERVICE_STOPPED, 0);
     }
 }

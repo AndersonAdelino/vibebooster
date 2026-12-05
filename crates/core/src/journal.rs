@@ -288,13 +288,13 @@ pub fn apply<S: Store, A: Actuator>(
 
         let (state, error) = match act.read(target, item.action) {
             Err(ActError::Gone) => (EntryState::TargetExited, None),
-            Err(e) => (EntryState::Failed, Some(e.describe("read priority"))),
+            Err(e) => (EntryState::Failed, Some(e.describe("read"))),
             Ok(cur) if cur != *from => (EntryState::Conflict, Some("changed before apply".into())),
             Ok(_) => match act.write(target, *from, *to) {
                 Ok(()) => (EntryState::Applied, None),
                 Err(ActError::Gone) => (EntryState::TargetExited, None),
                 Err(e @ ActError::Changed) => (EntryState::Conflict, Some(e.describe("apply"))),
-                Err(e) => (EntryState::Failed, Some(e.describe("set priority"))),
+                Err(e) => (EntryState::Failed, Some(e.describe("apply"))),
             },
         };
         set(&mut j.entries[i], state, error);
@@ -367,7 +367,7 @@ pub fn restore<S: Store, A: Actuator>(
         let (state, error) = match act.read(&t, action) {
             Err(ActError::Gone) => (EntryState::TargetExited, None),
             // Keep `applied` so a later restore retries.
-            Err(err) => (EntryState::Applied, Some(err.describe("read priority"))),
+            Err(err) => (EntryState::Applied, Some(err.describe("read"))),
             Ok(p) if p == before => (EntryState::Restored, None),
             Ok(p) if p != expected => (
                 EntryState::Conflict,
@@ -377,7 +377,7 @@ pub fn restore<S: Store, A: Actuator>(
                 Ok(()) => (EntryState::Restored, None),
                 Err(ActError::Gone) => (EntryState::TargetExited, None),
                 Err(e @ ActError::Changed) => (EntryState::Conflict, Some(e.describe("restore"))),
-                Err(err) => (EntryState::Applied, Some(err.describe("restore priority"))),
+                Err(err) => (EntryState::Applied, Some(err.describe("restore"))),
             },
         };
         set(&mut j.entries[i], state, error);

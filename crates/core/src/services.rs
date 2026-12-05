@@ -19,8 +19,7 @@ use std::ptr;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER,
-    ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_REQUEST_TIMEOUT, GetLastError, HANDLE,
-    WAIT_ABANDONED, WAIT_OBJECT_0,
+    ERROR_SERVICE_DOES_NOT_EXIST, GetLastError, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
@@ -167,6 +166,20 @@ fn settled_state(h: &Sc) -> Result<ServiceState, ActError> {
     }
 }
 
+/// Waits (bounded by `SETTLE`) until the service reports `want`.
+fn wait_for(h: &Sc, want: Setting) -> bool {
+    let end = Instant::now() + SETTLE;
+    loop {
+        if state(h).is_ok_and(|s| Setting::Service(s) == want) {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
 fn running_dependents(h: &Sc) -> Result<u32, ActError> {
     let mut buf = vec![0u64; 64 * 1024 / 8];
     let (mut needed, mut count) = (0u32, 0u32);
@@ -257,10 +270,14 @@ impl Actuator for ServiceActuator {
                 return Err(control_error());
             }
         }
-        match settled_state(&h)? {
-            s if Setting::Service(s) == to => Ok(()),
-            _ => Err(ActError::Other(ERROR_SERVICE_REQUEST_TIMEOUT)),
-        }
+        // The request was accepted, so from here the change may happen at any
+        // moment, even after a timeout: a service can keep reporting its old
+        // state for a while before it goes pending (seen with a real VPN service
+        // in the VIB-8b benchmark). Report success, so the entry is `applied`
+        // and restore decides from the real state later; reporting failure
+        // here would leave a stopped service that restore never starts.
+        let _ = wait_for(&h, to);
+        Ok(())
     }
 }
 
