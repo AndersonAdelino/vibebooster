@@ -13,6 +13,8 @@ mod planner;
 mod platform;
 mod protection;
 mod rules;
+#[cfg(windows)]
+mod services;
 mod watchdog;
 
 use std::time::{Duration, Instant};
@@ -27,6 +29,8 @@ pub use planner::{Decision, Plan, PlanItem, Skip, Target, plan, revalidate};
 pub use platform::{Win32Actuator, Win32Source, add_service_configs};
 pub use protection::{Category, ProtectionSet, Reason, Verdict, protect};
 pub use rules::{Action, RULES_SCHEMA_VERSION, Rule, RulesError, load_rules, parse_rules};
+#[cfg(windows)]
+pub use services::{HelperLock, RegistryStore, ServiceActuator, is_elevated, launch_elevated};
 pub use watchdog::{
     AVAILABLE_LOW_PERCENT, COMMIT_HIGH_PERCENT, ORPHAN_MIN_AGE_SECS, OrphanCandidate, Pressure,
     PressureLevel, WatchReport, watch,

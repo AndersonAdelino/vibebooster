@@ -54,6 +54,11 @@ jobs:
               throw "$api found in vibebooster-gui.exe"
             }
           }
+          foreach ($api in 'ControlService', 'StartServiceW', 'ShellExecuteExW') {
+            if (Select-String -Path target/release/vibebooster-gui.exe -Pattern $api -SimpleMatch -Quiet) {
+              throw "$api found in vibebooster-gui.exe"
+            }
+          }
 
       - name: Install SBOM and license tools (pinned)
         run: |
