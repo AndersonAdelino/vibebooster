@@ -1,6 +1,6 @@
 # Threat model VIB-8b: temporary stop of optional services
 
-Status: **proposal, awaiting maintainer decisions (section 7)**. Nothing implemented. Risk class: **high** (GOVERNANCE: stop/start service, helper). First action that needs administrator rights.
+Status: **approved by the maintainer (2026-12-05)**: H1-H5 accepted as recommended. Implementation in progress, in small PRs. Risk class: **high** (GOVERNANCE: stop/start service, helper). First action that needs administrator rights.
 
 ## 1. Scope
 
@@ -65,3 +65,5 @@ Out of scope: changing startup type, disabling, deleting, killing a service proc
 | H3 | Machine journal in `%ProgramData%\VibeBooster`, admin-only write | Yes |
 | H4 | Real-service tests only on the CI runner with a test-only dummy service | Yes |
 | H5 | Release only after the benchmark and your review (as for priority) | Yes |
+
+Outcome: all five **approved** as recommended (2026-12-05).
