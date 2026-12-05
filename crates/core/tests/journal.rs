@@ -605,3 +605,22 @@ fn v1_journals_stay_restorable_and_eco_entries_are_strict() {
         );
     }
 }
+
+/// VIB-8b: the per-user file journal never holds a service entry (those need
+/// the admin-only machine journal), on save and on load.
+#[test]
+fn file_journal_refuses_service_entries() {
+    let dir = std::env::temp_dir().join(format!("vb-kind-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut store = FileStore::new(&dir);
+    let (mut procs, mut mem) = (Procs::new(&[1]), Mem::default());
+    let mut j = apply(&[&item(1)], &mut mem, &mut procs).unwrap();
+    j.entries[0].action = Action::StopService;
+    let (from, to) = Action::StopService.transition();
+    (j.entries[0].before, j.entries[0].expected) = (from, to);
+    assert!(matches!(store.save(&j), Err(JournalError::Corrupt(_))));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(store.path(), journal_to_json(&j)).unwrap();
+    assert!(matches!(store.load(), Err(JournalError::Corrupt(_))));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

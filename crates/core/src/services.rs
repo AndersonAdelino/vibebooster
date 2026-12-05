@@ -379,10 +379,13 @@ impl Store for RegistryStore {
         }
         buf.truncate(len as usize);
         let text = String::from_utf8(buf).map_err(|_| JournalError::Corrupt("not UTF-8".into()))?;
-        crate::journal_from_json(&text).map(Some)
+        let j = crate::journal_from_json(&text)?;
+        j.only_kind(false)?;
+        Ok(Some(j))
     }
 
     fn save(&mut self, j: &Journal) -> Result<(), JournalError> {
+        j.only_kind(false)?;
         let k = Self::key(true)?.ok_or_else(|| Self::io(ERROR_FILE_NOT_FOUND))?;
         let data = crate::journal_to_json(j);
         // SAFETY: `data` is valid for its length; the value name is NUL-terminated.

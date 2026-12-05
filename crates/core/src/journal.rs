@@ -87,6 +87,21 @@ pub struct Journal {
 }
 
 impl Journal {
+    /// The per-user file journal holds only process actions; the machine
+    /// journal only services (VIB-8b). Refuses anything else as corrupt.
+    pub fn only_kind(&self, process: bool) -> Result<(), JournalError> {
+        match self
+            .entries
+            .iter()
+            .all(|e| e.action.is_process_action() == process)
+        {
+            true => Ok(()),
+            false => Err(JournalError::Corrupt(
+                "entry of the wrong kind for this journal".into(),
+            )),
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         self.entries.iter().any(|e| e.state.is_open())
     }
@@ -253,8 +268,8 @@ pub fn apply<S: Store, A: Actuator>(
             continue;
         };
         // Never write an entry that `journal_from_json` would reject (T5).
-        // Services go through the elevated helper and the machine journal (VIB-8b).
-        if !item.action.is_process_action() || (*from, *to) != item.action.transition() {
+        // Which journal may hold which action is enforced by each Store (VIB-8b).
+        if (*from, *to) != item.action.transition() {
             continue;
         }
         let i = j.entries.len();
@@ -441,9 +456,6 @@ fn entry_from(v: &Value, version: u64) -> Result<Entry, JournalError> {
     if version == 1 && action != Action::LowerPriority {
         return Err(bad("action not valid in a v1 journal"));
     }
-    if !action.is_process_action() {
-        return Err(bad("service entries belong to the machine journal"));
-    }
     let error = match o.get("error") {
         Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s.clone()),
@@ -533,11 +545,14 @@ impl Store for FileStore {
             Ok(_) => {}
         }
         let text = std::fs::read_to_string(&p).map_err(Self::io)?;
-        journal_from_json(&text).map(Some)
+        let j = journal_from_json(&text)?;
+        j.only_kind(true)?; // services belong to the machine journal (VIB-8b)
+        Ok(Some(j))
     }
 
     fn save(&mut self, j: &Journal) -> Result<(), JournalError> {
         use std::io::Write;
+        j.only_kind(true)?;
         std::fs::create_dir_all(&self.dir).map_err(Self::io)?;
         let tmp = self.dir.join("journal.json.tmp");
         let mut f = std::fs::File::create(&tmp).map_err(Self::io)?;
