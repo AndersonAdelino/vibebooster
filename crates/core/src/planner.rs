@@ -5,7 +5,7 @@
 //! [`revalidate`] against a fresh snapshot right before each action and must
 //! not trust a plan it did not just compute.
 
-use crate::{Action, Priority, ProtectionSet, Qos, Reason, Rule, Setting, Snapshot};
+use crate::{Action, Priority, ProtectionSet, Qos, Reason, Rule, ServiceState, Setting, Snapshot};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
@@ -54,6 +54,16 @@ pub enum Skip {
     /// EcoQoS only replaces the Windows default; an app's own choice is kept.
     QosNotDefault(Qos),
     QosUnknown,
+    /// No service with this name and executable path.
+    NoMatchingService,
+    /// Service configuration or dependents could not be read.
+    ServiceInfoUnknown,
+    /// Runs in a host shared with other services (e.g. svchost).
+    SharedServiceHost,
+    /// Only running services are stopped.
+    ServiceNotRunning(ServiceState),
+    /// Other running services depend on it.
+    HasRunningDependents(u32),
 }
 
 impl Skip {
@@ -66,6 +76,11 @@ impl Skip {
             Self::PriorityUnknown => "priority_unknown",
             Self::QosNotDefault(_) => "qos_not_default",
             Self::QosUnknown => "qos_unknown",
+            Self::NoMatchingService => "no_matching_service",
+            Self::ServiceInfoUnknown => "service_info_unknown",
+            Self::SharedServiceHost => "shared_service_host",
+            Self::ServiceNotRunning(_) => "service_not_running",
+            Self::HasRunningDependents(_) => "has_running_dependents",
         }
     }
 }
@@ -94,6 +109,11 @@ pub fn plan(s: &Snapshot, prot: &ProtectionSet, rules: &[Rule]) -> Plan {
         };
         if !r.enabled {
             items.push(item(None, Decision::Skip(Skip::RuleDisabled)));
+            continue;
+        }
+        if r.action == Action::StopService {
+            let (target, decision) = plan_service(r, s);
+            items.push(item(target, decision));
             continue;
         }
         let mut matched: Vec<usize> = (0..s.processes.len())
@@ -128,6 +148,61 @@ pub fn plan(s: &Snapshot, prot: &ProtectionSet, rules: &[Rule]) -> Plan {
     }
 }
 
+/// One `stop_service` rule (VIB-8b). The target carries the service name and
+/// executable; `pid`/`created_filetime` are the host process's when readable
+/// (else 0). The helper identifies the service by name + executable again.
+fn plan_service(r: &Rule, s: &Snapshot) -> (Option<Target>, Decision) {
+    let Ok(services) = &s.services else {
+        return (None, Decision::Skip(Skip::ServiceInfoUnknown));
+    };
+    let Some(svc) = services
+        .iter()
+        .find(|x| x.name.eq_ignore_ascii_case(&r.match_name))
+    else {
+        return (None, Decision::Skip(Skip::NoMatchingService));
+    };
+    let Some(cfg) = s
+        .service_configs
+        .iter()
+        .find(|c| c.name.eq_ignore_ascii_case(&svc.name))
+    else {
+        return (None, Decision::Skip(Skip::ServiceInfoUnknown));
+    };
+    let Some(exe) = cfg.binary_path.as_deref() else {
+        return (None, Decision::Skip(Skip::ServiceInfoUnknown));
+    };
+    if !exe.eq_ignore_ascii_case(&r.match_path) {
+        return (None, Decision::Skip(Skip::NoMatchingService));
+    }
+    let host = svc
+        .pid
+        .and_then(|pid| s.processes.iter().find(|p| p.pid == pid));
+    let target = Target {
+        pid: svc.pid.unwrap_or(0),
+        created_filetime: host.and_then(|p| p.details.created_filetime).unwrap_or(0),
+        name: svc.name.clone(),
+        path: exe.to_string(),
+    };
+    let reasons = crate::protection::service_reasons(exe, s.windows_dir.as_deref());
+    let decision = if !reasons.is_empty() {
+        Decision::Skip(Skip::Protected(reasons))
+    } else if svc.shared_process || !cfg.own_process {
+        Decision::Skip(Skip::SharedServiceHost)
+    } else if svc.state != ServiceState::Running {
+        Decision::Skip(Skip::ServiceNotRunning(svc.state))
+    } else {
+        match cfg.running_dependents {
+            None => Decision::Skip(Skip::ServiceInfoUnknown),
+            Some(n) if n > 0 => Decision::Skip(Skip::HasRunningDependents(n)),
+            Some(_) => {
+                let (from, to) = Action::StopService.transition();
+                Decision::Propose { from, to }
+            }
+        }
+    };
+    (Some(target), decision)
+}
+
 fn matches_rule(r: &Rule, p: &crate::Process) -> bool {
     p.name.eq_ignore_ascii_case(&r.match_name)
         && p.details.created_filetime.is_some()
@@ -143,9 +218,11 @@ fn decide(action: Action, current: Option<Setting>) -> Decision {
         Some(c) if c == from => Decision::Propose { from, to },
         Some(Setting::Priority(p)) => Decision::Skip(Skip::NotNormalPriority(p)),
         Some(Setting::Qos(q)) => Decision::Skip(Skip::QosNotDefault(q)),
+        Some(Setting::Service(_)) => Decision::Skip(Skip::ServiceInfoUnknown),
         None => Decision::Skip(match action {
             Action::LowerPriority => Skip::PriorityUnknown,
             Action::Eco => Skip::QosUnknown,
+            Action::StopService => Skip::ServiceInfoUnknown,
         }),
     }
 }
@@ -159,6 +236,9 @@ pub fn revalidate(
     let Decision::Propose { from, .. } = item.decision else {
         return Err("item is not a proposal");
     };
+    if !item.action.is_process_action() {
+        return Err("services are re-checked by the elevated helper");
+    }
     let t = item.target.as_ref().ok_or("item has no target")?;
     if fresh_prot.is_protected(t.pid, t.created_filetime) {
         return Err("target is protected or its identity changed");

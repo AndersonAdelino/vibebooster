@@ -24,7 +24,7 @@ pub use journal::{
 };
 pub use planner::{Decision, Plan, PlanItem, Skip, Target, plan, revalidate};
 #[cfg(windows)]
-pub use platform::{Win32Actuator, Win32Source};
+pub use platform::{Win32Actuator, Win32Source, add_service_configs};
 pub use protection::{Category, ProtectionSet, Reason, Verdict, protect};
 pub use rules::{Action, RULES_SCHEMA_VERSION, Rule, RulesError, load_rules, parse_rules};
 pub use watchdog::{
@@ -52,6 +52,9 @@ pub struct Snapshot {
     pub cpu: Cpu,
     pub processes: Vec<Process>,
     pub services: Result<Vec<Service>, ApiError>,
+    /// Configuration of services named by `stop_service` rules only (filled by
+    /// the caller after the scan; empty otherwise). Missing = unreadable.
+    pub service_configs: Vec<ServiceConfig>,
     /// Cost of the scanner process itself, measured at the end of the scan.
     pub scanner_cost: SelfCost,
 }
@@ -216,6 +219,7 @@ impl Qos {
 pub enum Setting {
     Priority(Priority),
     Qos(Qos),
+    Service(ServiceState),
 }
 
 impl Setting {
@@ -223,6 +227,7 @@ impl Setting {
         match self {
             Self::Priority(p) => p.as_str(),
             Self::Qos(q) => q.as_str(),
+            Self::Service(s) => s.as_str(),
         }
     }
 }
@@ -264,6 +269,84 @@ pub struct Service {
     pub pid: Option<u32>,
     /// Runs inside a shared host (e.g. svchost) with other services.
     pub shared_process: bool,
+}
+
+/// Startup type (`QUERY_SERVICE_CONFIGW::dwStartType`). Read only: VibeBooster
+/// never changes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartType {
+    Boot,
+    System,
+    Auto,
+    Demand,
+    Disabled,
+    Unknown(u32),
+}
+
+impl StartType {
+    pub fn from_raw(v: u32) -> Self {
+        match v {
+            0 => Self::Boot,
+            1 => Self::System,
+            2 => Self::Auto,
+            3 => Self::Demand,
+            4 => Self::Disabled,
+            other => Self::Unknown(other),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Boot => "boot",
+            Self::System => "system",
+            Self::Auto => "auto",
+            Self::Demand => "demand",
+            Self::Disabled => "disabled",
+            Self::Unknown(_) => "unknown",
+        }
+    }
+}
+
+/// Read-only configuration of one service named by a `stop_service` rule.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServiceConfig {
+    pub name: String,
+    /// Executable from the image path (quotes and arguments removed). `None`
+    /// when it is not an absolute path VibeBooster can compare.
+    pub binary_path: Option<String>,
+    pub start_type: StartType,
+    /// `SERVICE_WIN32_OWN_PROCESS` (never a shared host such as svchost).
+    pub own_process: bool,
+    /// Running services that depend on this one; `None` if unreadable.
+    pub running_dependents: Option<u32>,
+}
+
+/// Executable path from a service image path such as `"C:\A B\x.exe" -k`
+/// or `C:\x.exe /run`. `%SystemRoot%` / `\SystemRoot\` prefixes are expanded
+/// with `windows_dir`. Returns `None` if the result is not `X:\...\*.exe`.
+pub fn service_exe(image_path: &str, windows_dir: Option<&str>) -> Option<String> {
+    let s = image_path.trim();
+    let exe = if let Some(rest) = s.strip_prefix('"') {
+        rest.split('"').next()?.to_string()
+    } else {
+        let lower = s.to_ascii_lowercase();
+        let end = lower.find(".exe")? + 4;
+        s[..end].to_string()
+    };
+    let exe = {
+        let lower = exe.to_ascii_lowercase();
+        let prefix = ["%systemroot%\\", "\\systemroot\\"]
+            .into_iter()
+            .find(|p| lower.starts_with(p));
+        match (prefix, windows_dir) {
+            (Some(p), Some(w)) => format!("{}\\{}", w.trim_end_matches('\\'), &exe[p.len()..]),
+            (Some(_), None) => return None,
+            (None, _) => exe,
+        }
+    };
+    let b = exe.as_bytes();
+    let absolute = b.len() > 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":\\";
+    (absolute && exe.to_ascii_lowercase().ends_with(".exe")).then_some(exe)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -339,6 +422,7 @@ pub fn scan<S: Source>(src: &mut S, cpu_interval: Duration) -> Result<Snapshot, 
         cpu,
         processes,
         services,
+        service_configs: Vec::new(),
         scanner_cost,
     })
 }

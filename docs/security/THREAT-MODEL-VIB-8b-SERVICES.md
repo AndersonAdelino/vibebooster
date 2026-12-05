@@ -1,6 +1,6 @@
 # Threat model VIB-8b: temporary stop of optional services
 
-Status: **approved by the maintainer (2026-12-05)**: H1-H5 accepted as recommended. Implementation in progress, in small PRs. Risk class: **high** (GOVERNANCE: stop/start service, helper). First action that needs administrator rights.
+Status: **approved by the maintainer (2026-12-05)**: H1-H5 accepted as recommended. Implementation in progress, in small PRs. Step 1 done: read-only planning (`stop_service` in `boost --dry-run`, H1 target rules, tests in `crates/core/tests/services.rs`). Next: helper, machine journal, CI dummy-service tests. Risk class: **high** (GOVERNANCE: stop/start service, helper). First action that needs administrator rights.
 
 ## 1. Scope
 

@@ -244,6 +244,16 @@ fn scan(_o: &Opts) -> Result<vibebooster_core::Snapshot, ExitCode> {
     Err(ExitCode::from(1))
 }
 
+/// Reads the configuration of services named by `stop_service` rules (read-only).
+fn with_service_configs(
+    #[allow(unused_mut)] mut s: vibebooster_core::Snapshot,
+    #[allow(unused_variables)] rules: &[vibebooster_core::Rule],
+) -> vibebooster_core::Snapshot {
+    #[cfg(windows)]
+    vibebooster_core::add_service_configs(&mut s, rules);
+    s
+}
+
 fn run_scan(o: &Opts) -> ExitCode {
     let s = match scan(o) {
         Ok(s) => s,
@@ -280,7 +290,7 @@ fn run_dry_run(o: &Opts) -> ExitCode {
         Err(code) => return code,
     };
     let s = match scan(o) {
-        Ok(s) => s,
+        Ok(s) => with_service_configs(s, &rules),
         Err(code) => return code,
     };
     let plan = vibebooster_core::plan(&s, &vibebooster_core::protect(&s), &rules);

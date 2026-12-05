@@ -56,15 +56,16 @@ fn data_dir() -> Option<PathBuf> {
 
 #[cfg(windows)]
 fn collect() -> Result<Data, String> {
-    let snapshot =
+    let mut snapshot =
         vibebooster_core::scan(&mut vibebooster_core::Win32Source::default(), CPU_SAMPLE)
             .map_err(|e| format!("scan failed: {e}"))?;
-    let protection = vibebooster_core::protect(&snapshot);
     let dir = data_dir();
     let rules = match &dir {
         Some(d) => vibebooster_core::load_rules(&d.join("rules.toml"), false),
         None => Ok(vec![]),
     };
+    vibebooster_core::add_service_configs(&mut snapshot, rules.as_deref().unwrap_or(&[]));
+    let protection = vibebooster_core::protect(&snapshot);
     let plan = vibebooster_core::plan(&snapshot, &protection, rules.as_deref().unwrap_or(&[]));
     let session = dir
         .as_deref()

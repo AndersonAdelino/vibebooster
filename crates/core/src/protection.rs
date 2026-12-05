@@ -228,6 +228,28 @@ fn is(name: &str, list: &[&str]) -> bool {
     list.iter().any(|n| n.eq_ignore_ascii_case(name))
 }
 
+/// Protection reasons for a service, from its executable path (VIB-8b, H1).
+/// Services run in session 0, so the process rules about sessions and trees do
+/// not apply; what matters is what the binary is. Unknown Windows directory =
+/// protected.
+pub(crate) fn service_reasons(exe: &str, windows_dir: Option<&str>) -> Vec<Reason> {
+    let mut r = Vec::new();
+    let file = exe.rsplit('\\').next().unwrap_or(exe);
+    match windows_dir {
+        None => r.push(Reason::PolicyInputUnknown),
+        Some(w) if under_dir(exe, w) => r.push(Reason::WindowsComponent),
+        Some(_) => {}
+    }
+    let lower = exe.to_ascii_lowercase();
+    if is(file, CRITICAL) || lower.contains("\\windows defender\\") {
+        r.push(Reason::CriticalSystem);
+    }
+    if let Some(c) = workspace_category(file) {
+        r.push(Reason::Workspace(c));
+    }
+    r
+}
+
 pub(crate) fn workspace_category(name: &str) -> Option<Category> {
     WORKSPACE
         .iter()
