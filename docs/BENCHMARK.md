@@ -47,6 +47,22 @@ Same method, `priority_bench 5 eco`: the hog is moved to EcoQoS instead of below
 - Expected for this CPU: the i5-10210U has no efficiency cores, so EcoQoS mostly lowers the hog's clock while it still gets its share of CPU time. Heat, fan and battery effects were not measured.
 - Decision (threat model VIB-8c, G4): `eco` stays in developer builds only.
 
+## Stopping a service (`stop_service`): 2026-12-05, same notebook (run approved by the maintainer)
+
+`service_bench Tailscale "C:\Program Files\Tailscale	ailscaled.exe" 5`, elevated (UAC accepted by the maintainer). Tailscale was the only running third-party, own-process service on this machine that passes the VIB-8b rules. Each rep: measure with the service running, stop it through the real machine journal, wait 8 s, measure, `restore`, wait 8 s, measure. Values in MiB.
+
+| Rep | Commit running | Commit stopped | Commit back | Available running | Available stopped | Available back | Service private |
+|---|---|---|---|---|---|---|---|
+| 1 | 22551 | 22609 | 22949 | 4220 | 4281 | 4136 | 52.5 |
+| 2 | 22541 | 21883 | 21716 | 4383 | 4712 | 4935 | 53.9 |
+| 3 | 22128 | 22540 | 22350 | 4622 | 4389 | 4628 | 55.1 |
+| 4 | 22807 | 22701 | 22355 | 4241 | 4263 | 4476 | 54.7 |
+| 5 | 21796 | 22074 | 22049 | 4901 | 4509 | 4505 | 55.0 |
+
+- **No measurable gain at system level.** The service's own private memory (~54 MiB) is released when it stops, but the rest of the machine moved commit by several hundred MiB between samples (median "freed" commit: -58 MiB, available: +22 MiB). The effect is smaller than the noise.
+- **Safety result:** the service was running again after every rep (5/5) and the journal closed each time. The first attempt, before the fix in PR #27, left Tailscale stopped; see the VIB-8b threat model.
+- Decision (VIB-8b, H5): `stop_service` stays in developer builds only.
+
 ## Limits
 
 - Synthetic and CPU-only. Real gains depend on whether a lowered process actually competes for the CPU; with an idle background there is nothing to gain. Memory, disk and GPU are not affected by this action.
