@@ -220,7 +220,30 @@ impl ServiceActuator {
     }
 }
 
+/// After a crash, how long a `running` service is watched for a stop that was
+/// requested but not reported yet (VIB-8b, crash runs).
+const RECOVERY_WATCH: Duration = Duration::from_secs(10);
+
 impl Actuator for ServiceActuator {
+    /// A stop accepted just before a crash may still be on its way: watch the
+    /// service for `RECOVERY_WATCH`; if it starts stopping, follow it to the end.
+    fn settle(&mut self, t: &Target, action: Action) {
+        if action != Action::StopService {
+            return;
+        }
+        let Ok(h) = Self::open(t, 0) else {
+            return;
+        };
+        let end = Instant::now() + RECOVERY_WATCH;
+        while Instant::now() < end {
+            match state(&h) {
+                Ok(ServiceState::Running) => std::thread::sleep(Duration::from_millis(250)),
+                _ => break,
+            }
+        }
+        let _ = settled_state(&h);
+    }
+
     fn read(&mut self, t: &Target, action: Action) -> Result<Setting, ActError> {
         if action != Action::StopService {
             return Err(ActError::Other(ERROR_INVALID_PARAMETER));

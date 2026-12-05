@@ -56,6 +56,12 @@ Out of scope: changing startup type, disabling, deleting, killing a service proc
 - An administrator-level attacker can do anything anyway; this model only protects against same-user, non-elevated software.
 - Third-party services may restart themselves (S5); the gain then disappears silently.
 
+### Found by the benchmark and the crash runs (2026-12-05)
+
+- **Slow stop:** a real service (Tailscale) accepted the stop but kept reporting `running` for a moment. The actuator read it too early and recorded `failed`, so restore never started it; the maintainer started it by hand. Fix: once the service manager accepts a request, the entry is `applied` and restore decides from the real state. The test service now behaves the same way (reports `running` ~1.5 s after a stop).
+- **Crash right after an accepted stop:** recovery saw `running` and concluded "not applied". Fix: before reading a `pending` service entry, recovery watches a `running` service for 10 s and follows a stop to the end.
+- **Residual:** a service that waits longer than 10 s after accepting a stop before it reports anything, combined with a crash in that window, can still be left stopped. `status` shows nothing in that case; starting it again is the user's call. Accepted: the window needs a crash during the few seconds of an apply.
+
 ## 7. Decisions for the maintainer
 
 | # | Decision | Recommendation |
