@@ -18,6 +18,11 @@ experimental-actions = []
 # benchmark showed no measurable gain yet (threat model VIB-8c, G4). `restore`
 # undoes eco entries in every build with actions.
 experimental-eco = ["experimental-actions"]
+# Lets `boost --experimental` stop services through the elevated helper
+# (threat model VIB-8b). Developer builds only until the benchmark and review
+# (H5). `restore` starts services stopped by a developer build in every build
+# with actions.
+experimental-services = ["experimental-actions"]
 
 [dependencies]
 serde_json = "=1.0.154"

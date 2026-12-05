@@ -1,0 +1,15 @@
+[package]
+name = "vb-test-service"
+description = "Test-only Windows service for VibeBooster's CI service tests. Never shipped."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "=0.101.0"
+features = ["Win32_Foundation", "Win32_Security", "Win32_System_Services", "Win32_System_Threading"]

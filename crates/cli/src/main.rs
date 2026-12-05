@@ -8,6 +8,8 @@
 #[cfg(feature = "experimental-actions")]
 mod boost;
 mod diagnose;
+#[cfg(all(windows, feature = "experimental-actions"))]
+mod helper;
 mod watchdog;
 
 use std::path::PathBuf;
@@ -84,6 +86,11 @@ fn main() -> ExitCode {
             }
             Ok(_) => usage_error("boost needs --dry-run or --experimental"),
             Err(e) => usage_error(&e),
+        },
+        #[cfg(all(windows, feature = "experimental-actions"))]
+        Some("helper") => match &args[1..] {
+            [m] => helper::run(m),
+            _ => usage_error("helper is internal"),
         },
         Some("restore") => match &args[1..] {
             [] => run_restore(),
@@ -210,6 +217,13 @@ fn run_status(json: bool) -> ExitCode {
         }
         Ok(s) => {
             print!("{}", human::render_status(&s));
+            #[cfg(all(windows, feature = "experimental-actions"))]
+            if let Some(j) = helper::services_open() {
+                let n = j.entries.iter().filter(|e| e.state.is_open()).count();
+                println!(
+                    "  Services  {n} stopped by VibeBooster (start again with: vibebooster restore)"
+                );
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -311,7 +325,7 @@ fn run_dry_run(o: &Opts) -> ExitCode {
 
 #[cfg(all(windows, feature = "experimental-actions"))]
 fn run_restore() -> ExitCode {
-    use vibebooster_core::{FileStore, SessionLock, Win32Actuator};
+    use vibebooster_core::SessionLock;
     let Some(dir) = data_dir() else {
         eprintln!("vibebooster: LOCALAPPDATA is not set; cannot locate the journal.");
         return ExitCode::from(1);
@@ -323,16 +337,27 @@ fn run_restore() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let r =
-        match vibebooster_core::restore(&mut FileStore::new(&dir), &mut Win32Actuator::default()) {
-            Ok(r) => r,
-            Err(e) => {
-                eprintln!("vibebooster: {e}");
-                return ExitCode::from(1);
-            }
-        };
+    let processes = restore_processes(&dir);
+    // Services (VIB-8b) live in the machine journal and need the elevated helper.
+    match helper::offer_restore() {
+        Some(services) if processes == ExitCode::SUCCESS => services,
+        _ => processes,
+    }
+}
+
+#[cfg(all(windows, feature = "experimental-actions"))]
+fn restore_processes(dir: &std::path::Path) -> ExitCode {
+    use vibebooster_core::{FileStore, Win32Actuator};
+    let r = match vibebooster_core::restore(&mut FileStore::new(dir), &mut Win32Actuator::default())
+    {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("vibebooster: {e}");
+            return ExitCode::from(1);
+        }
+    };
     let Some(j) = r.journal else {
-        println!("Nothing to restore.");
+        println!("No process to restore.");
         return ExitCode::SUCCESS;
     };
     print!("{}", human::render_entries("Restore", &j));

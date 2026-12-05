@@ -107,7 +107,7 @@ fn wide_to_string(w: &[u16]) -> String {
 
 /// # Safety
 /// `p` must be null or point to a NUL-terminated UTF-16 string valid for reads.
-unsafe fn pwstr_to_string(p: *const u16) -> String {
+pub(crate) unsafe fn pwstr_to_string(p: *const u16) -> String {
     if p.is_null() {
         return String::new();
     }

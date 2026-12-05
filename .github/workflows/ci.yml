@@ -43,12 +43,23 @@ jobs:
         shell: pwsh
         run: |
           foreach ($exe in 'vibebooster.exe', 'vibebooster-gui.exe') {
-            foreach ($api in 'SetPriorityClass', 'SetProcessInformation') {
+            foreach ($api in 'SetPriorityClass', 'SetProcessInformation', 'ControlService', 'StartServiceW', 'ShellExecuteExW') {
               if (Select-String -Path "target/release/$exe" -Pattern $api -SimpleMatch -Quiet) {
                 throw "$api found in $exe (default build)"
               }
             }
           }
+      # Real service stop/start (threat model VIB-8b, H4): only here, on the
+      # disposable runner, against a test-only service created and deleted by the test.
+      - name: Service tests (runner only)
+        shell: pwsh
+        env:
+          VB_SERVICE_TESTS: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo build -p vb-test-service --locked
+          cargo test -p vibebooster-core --test service_actuator --locked -- --nocapture --test-threads=1
       - name: Binary size
         shell: pwsh
         run: Get-Item target/release/*.exe | Format-Table Name, Length

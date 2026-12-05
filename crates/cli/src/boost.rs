@@ -12,7 +12,7 @@ fn is_yes(answer: &str) -> bool {
 }
 
 /// Asks once per proposal (threat model T8). Nothing is remembered as consent.
-fn ask_each<'a>(
+pub(crate) fn ask_each<'a>(
     items: &[&'a PlanItem],
     input: &mut impl BufRead,
     out: &mut impl Write,
@@ -57,6 +57,24 @@ EXPERIMENTAL.
 - Undo everything with: vibebooster restore";
 
 pub fn run_boost(o: &Opts) -> ExitCode {
+    let processes = run_process_boost(o);
+    #[cfg(all(windows, feature = "experimental-services"))]
+    if processes == ExitCode::SUCCESS && has_service_rules(o) {
+        return crate::helper::offer_apply();
+    }
+    processes
+}
+
+#[cfg(all(windows, feature = "experimental-services"))]
+fn has_service_rules(o: &Opts) -> bool {
+    rules_for(o).is_ok_and(|(_, rules)| {
+        rules
+            .iter()
+            .any(|r| r.enabled && !r.action.is_process_action())
+    })
+}
+
+fn run_process_boost(o: &Opts) -> ExitCode {
     if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
         eprintln!("vibebooster: boost --experimental needs an interactive console (no piping).");
         return ExitCode::from(2);
@@ -83,8 +101,13 @@ pub fn run_boost(o: &Opts) -> ExitCode {
         let svc = !i.action.is_process_action();
         if svc {
             println!(
-                "  skipped [{}]: stop_service needs the elevated helper, not available yet",
-                i.rule_id
+                "  [{}] stop_service: {}",
+                i.rule_id,
+                if cfg!(feature = "experimental-services") {
+                    "asked next in the administrator window"
+                } else {
+                    "not available in this build"
+                }
             );
         }
         !svc
