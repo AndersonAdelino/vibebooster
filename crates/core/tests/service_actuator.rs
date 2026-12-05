@@ -267,6 +267,9 @@ impl<A: Actuator> Actuator for Slow<A> {
         self.nap();
         self.inner.write(t, from, to)
     }
+    fn settle(&mut self, t: &Target, action: Action) {
+        self.inner.settle(t, action);
+    }
 }
 
 fn items_for(ts: &[Target]) -> Vec<PlanItem> {

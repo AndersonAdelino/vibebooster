@@ -226,7 +226,7 @@ fn failed_restore_stays_open_and_retries() {
     assert!(!r.closed);
     let e = &r.journal.as_ref().unwrap().entries[0];
     assert_eq!(e.state, EntryState::Applied);
-    assert_eq!(e.error.as_deref(), Some("restore priority: access denied"));
+    assert_eq!(e.error.as_deref(), Some("restore: access denied"));
     procs.deny_writes = false;
     assert!(restore(&mut store, &mut procs).unwrap().closed);
     assert_eq!(procs.get(10), Some(Priority::Normal));
@@ -239,10 +239,7 @@ fn apply_failure_changes_nothing() {
     let its = items();
     let j = apply(&[&its[0]], &mut store, &mut procs).unwrap();
     assert_eq!(states(&j), [EntryState::Failed]);
-    assert_eq!(
-        j.entries[0].error.as_deref(),
-        Some("set priority: access denied")
-    );
+    assert_eq!(j.entries[0].error.as_deref(), Some("apply: access denied"));
     assert_eq!(procs.get(10), Some(Priority::Normal));
 }
 

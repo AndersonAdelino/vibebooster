@@ -19,8 +19,7 @@ use std::ptr;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER,
-    ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_REQUEST_TIMEOUT, GetLastError, HANDLE,
-    WAIT_ABANDONED, WAIT_OBJECT_0,
+    ERROR_SERVICE_DOES_NOT_EXIST, GetLastError, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
@@ -167,6 +166,20 @@ fn settled_state(h: &Sc) -> Result<ServiceState, ActError> {
     }
 }
 
+/// Waits (bounded by `SETTLE`) until the service reports `want`.
+fn wait_for(h: &Sc, want: Setting) -> bool {
+    let end = Instant::now() + SETTLE;
+    loop {
+        if state(h).is_ok_and(|s| Setting::Service(s) == want) {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
 fn running_dependents(h: &Sc) -> Result<u32, ActError> {
     let mut buf = vec![0u64; 64 * 1024 / 8];
     let (mut needed, mut count) = (0u32, 0u32);
@@ -207,7 +220,30 @@ impl ServiceActuator {
     }
 }
 
+/// After a crash, how long a `running` service is watched for a stop that was
+/// requested but not reported yet (VIB-8b, crash runs).
+const RECOVERY_WATCH: Duration = Duration::from_secs(10);
+
 impl Actuator for ServiceActuator {
+    /// A stop accepted just before a crash may still be on its way: watch the
+    /// service for `RECOVERY_WATCH`; if it starts stopping, follow it to the end.
+    fn settle(&mut self, t: &Target, action: Action) {
+        if action != Action::StopService {
+            return;
+        }
+        let Ok(h) = Self::open(t, 0) else {
+            return;
+        };
+        let end = Instant::now() + RECOVERY_WATCH;
+        while Instant::now() < end {
+            match state(&h) {
+                Ok(ServiceState::Running) => std::thread::sleep(Duration::from_millis(250)),
+                _ => break,
+            }
+        }
+        let _ = settled_state(&h);
+    }
+
     fn read(&mut self, t: &Target, action: Action) -> Result<Setting, ActError> {
         if action != Action::StopService {
             return Err(ActError::Other(ERROR_INVALID_PARAMETER));
@@ -257,10 +293,14 @@ impl Actuator for ServiceActuator {
                 return Err(control_error());
             }
         }
-        match settled_state(&h)? {
-            s if Setting::Service(s) == to => Ok(()),
-            _ => Err(ActError::Other(ERROR_SERVICE_REQUEST_TIMEOUT)),
-        }
+        // The request was accepted, so from here the change may happen at any
+        // moment, even after a timeout: a service can keep reporting its old
+        // state for a while before it goes pending (seen with a real VPN service
+        // in the VIB-8b benchmark). Report success, so the entry is `applied`
+        // and restore decides from the real state later; reporting failure
+        // here would leave a stopped service that restore never starts.
+        let _ = wait_for(&h, to);
+        Ok(())
     }
 }
 
