@@ -85,7 +85,8 @@ jobs:
           cargo about generate --frozen --fail -o "$dir/THIRD_PARTY_LICENSES.md" about.hbs
           cargo cyclonedx --format json --target x86_64-pc-windows-msvc
           New-Item -ItemType Directory -Force "$dir/sbom" | Out-Null
-          Get-ChildItem crates -Recurse -Filter '*.cdx.json' | Copy-Item -Destination "$dir/sbom/"
+          # The test-only service (crates/test-service) is never shipped.
+          Get-ChildItem crates -Recurse -Filter '*.cdx.json' | Where-Object Name -ne 'vb-test-service.cdx.json' | Copy-Item -Destination "$dir/sbom/"
           $required = 'vibebooster.exe', 'vibebooster-gui.exe', 'README.md', 'LICENSE', 'CHANGELOG.md',
             'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES.md', 'rules/example.toml',
             'sbom/vibebooster.cdx.json', 'sbom/vibebooster-gui.cdx.json', 'sbom/vibebooster-core.cdx.json'
