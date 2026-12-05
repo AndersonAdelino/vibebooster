@@ -78,7 +78,19 @@ pub fn run_boost(o: &Opts) -> ExitCode {
         Err(code) => return code,
     };
     let plan = vibebooster_core::plan(&s, &vibebooster_core::protect(&s), &rules);
-    let proposed: Vec<&PlanItem> = plan.proposed().collect();
+    let mut proposed: Vec<&PlanItem> = plan.proposed().collect();
+    if !cfg!(feature = "experimental-eco") {
+        proposed.retain(|i| {
+            let eco = i.action == vibebooster_core::Action::Eco;
+            if eco {
+                println!(
+                    "  skipped [{}]: eco is not available in this build (no measured gain yet)",
+                    i.rule_id
+                );
+            }
+            !eco
+        });
+    }
     if proposed.is_empty() {
         println!(
             "Nothing to propose (see `vibebooster boost --dry-run` for why). Nothing changed."

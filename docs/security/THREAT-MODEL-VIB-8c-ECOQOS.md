@@ -1,6 +1,6 @@
 # Threat model VIB-8c: EcoQoS action
 
-Status: **approved by the maintainer (2026-12-04)**: G1-G4 accepted as recommended. Implemented (section 4 items 1-3 done); benchmark (item 4) and maintainer review (item 5) pending, so `eco` is not in a release yet. Builds on VIB-8 (priority action): same consent, journal, protection and identity controls. Risk class: **high** (GOVERNANCE: changes another process's scheduling).
+Status: **approved by the maintainer (2026-12-04)**: G1-G4 accepted as recommended. Implemented (section 4 items 1-3 done). Benchmark (item 4) done on 2026-12-04: **no measurable gain** on the maintainer's machine (docs/BENCHMARK.md), so per G4 `eco` stays experimental: `boost` applies it only in developer builds (`experimental-eco` feature); `restore` undoes eco entries in every build with actions. Maintainer review (item 5) pending. Builds on VIB-8 (priority action): same consent, journal, protection and identity controls. Risk class: **high** (GOVERNANCE: changes another process's scheduling).
 
 ## 1. Scope
 

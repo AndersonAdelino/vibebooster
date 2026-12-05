@@ -11,9 +11,13 @@ publish.workspace = true
 workspace = true
 
 [features]
-# `boost --experimental` (lowers process priority). Off by default and in every
-# release build until the VIB-8 independent review exists (threat model, D4).
+# `boost --experimental` and `restore`. Off by default; release builds turn it
+# on for the CLI since 0.1.0-alpha.2 (threat model VIB-8, D8).
 experimental-actions = []
+# Lets `boost --experimental` apply `eco` rules. Developer builds only: the
+# benchmark showed no measurable gain yet (threat model VIB-8c, G4). `restore`
+# undoes eco entries in every build with actions.
+experimental-eco = ["experimental-actions"]
 
 [dependencies]
 serde_json = "=1.0.154"
