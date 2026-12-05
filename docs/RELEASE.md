@@ -9,7 +9,7 @@ Release and publication are human decisions (GOVERNANCE). The workflow only prep
 3. `.github/workflows/release.yml` (Windows runner):
    - checks tag = `Cargo.toml` version;
    - runs the tests;
-   - builds the CLI with the `experimental-actions` feature (priority action, threat model D8) and fails unless `vibebooster.exe` contains `SetPriorityClass` and `vibebooster-gui.exe` does not;
+   - builds the CLI with the `experimental-actions` feature (priority action, threat model D8) and fails unless `vibebooster.exe` contains `SetPriorityClass` and `SetProcessInformation` and `vibebooster-gui.exe` contains neither;
    - installs pinned tools: cargo-about 0.9.3, cargo-cyclonedx 0.5.10 (`--locked`);
    - packages `vibebooster.exe`, `vibebooster-gui.exe`, README, LICENSE, CHANGELOG, THIRD_PARTY_NOTICES, `THIRD_PARTY_LICENSES.md` (cargo-about, offline, `--fail`), `rules/example.toml`, CycloneDX SBOMs in `sbom/`;
    - writes `SHA256SUMS.txt` (zip + each top-level file);

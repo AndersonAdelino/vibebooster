@@ -7,7 +7,8 @@
 # - Matching needs BOTH the exe name and the full path (case-insensitive).
 # - Protected processes (system, your dev workspace, unknown) are always skipped,
 #   whatever the rule says.
-# - Only one action exists: lower_priority (normal -> below normal).
+# - Actions: lower_priority (normal -> below normal priority) and eco (Windows
+#   default -> EcoQoS: slower, more efficient; skipped if the app chose its own).
 # - Use 'single quotes' for Windows paths (no escapes needed).
 
 schema_version = 1
@@ -19,3 +20,11 @@ action = "lower_priority"
 match_name = "Spotify.exe"
 match_path = 'C:\Users\YOU\AppData\Roaming\Spotify\Spotify.exe'
 reason = "Music player; does not need normal priority while coding"
+
+[[rule]]
+id = "example-cloud-sync"
+enabled = false
+action = "eco"
+match_name = "OneDrive.exe"
+match_path = 'C:\Users\YOU\AppData\Local\Microsoft\OneDrive\OneDrive.exe'
+reason = "Background sync; can run slower and cooler while coding"

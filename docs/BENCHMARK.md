@@ -29,6 +29,24 @@ Environment: Intel Core i5-10210U (4 cores / 8 threads), 19.8 GB RAM, Windows 11
 - Restored returns to baseline-like times: `restore` removes the effect.
 - Noise: rep 3 idle (5.00 s) is an outlier, likely other activity on the machine; laptop turbo and thermals also vary. One machine, one run: not a general figure.
 
+## EcoQoS (`eco`): 2026-12-04, same notebook (run approved by the maintainer)
+
+Same method, `priority_bench 5 eco`: the hog is moved to EcoQoS instead of below normal. On AC power.
+
+| Rep | Idle (s) | Baseline (s) | Active (s) | Restored (s) |
+|---|---|---|---|---|
+| 1 | 3.51 | 9.07 | 9.46 | 8.98 |
+| 2 | 3.60 | 10.51 | 8.50 | 6.68 |
+| 3 | 4.06 | 8.46 | 5.61 | 5.32 |
+| 4 | 2.64 | 9.29 | 7.74 | 8.33 |
+| 5 | 3.73 | 9.65 | 5.58 | 5.87 |
+| **Median** | **3.60** | **9.29** | **7.74** | **6.68** |
+
+- **No measurable gain.** Active is 17% below baseline, but restored (EcoQoS already undone) is lower still (-28%): the drift between phases is larger than any effect of EcoQoS. Active vs restored: EcoQoS was slower.
+- The whole run was slower than the priority run (idle 3.60 s vs 2.43 s): the machine was in a different thermal/turbo state, which is the dominant factor here.
+- Expected for this CPU: the i5-10210U has no efficiency cores, so EcoQoS mostly lowers the hog's clock while it still gets its share of CPU time. Heat, fan and battery effects were not measured.
+- Decision (threat model VIB-8c, G4): `eco` stays in developer builds only.
+
 ## Limits
 
 - Synthetic and CPU-only. Real gains depend on whether a lowered process actually competes for the CPU; with an idle background there is nothing to gain. Memory, disk and GPU are not affected by this action.

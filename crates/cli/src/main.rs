@@ -491,6 +491,7 @@ mod human {
                     rs.iter().map(|r| r.label()).collect::<Vec<_>>().join(", ")
                 ),
                 Skip::NotNormalPriority(p) => format!(" (currently {})", p.as_str()),
+                Skip::QosNotDefault(q) => format!(" (currently {})", q.as_str()),
                 _ => String::new(),
             };
             writeln!(w, "  [{}]{target}: {}{detail}", i.rule_id, s.label()).unwrap();

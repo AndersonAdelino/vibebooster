@@ -4,7 +4,8 @@
 use std::collections::HashMap;
 use vibebooster_core::{
     ActError, Action, Actuator, Decision, EntryState, FileStore, Journal, JournalError, PlanItem,
-    Priority, SessionLock, Store, Target, apply, journal_from_json, journal_to_json, restore,
+    Priority, Qos, SessionLock, Setting, Store, Target, apply, journal_from_json, journal_to_json,
+    restore,
 };
 
 const T0: u64 = 133_000_000_000_000_000;
@@ -13,6 +14,7 @@ const T0: u64 = 133_000_000_000_000_000;
 #[derive(Default, Clone)]
 struct Procs {
     prio: HashMap<(u32, u64), Priority>,
+    qos: HashMap<(u32, u64), Qos>,
     deny_writes: bool,
     writes: usize,
 }
@@ -23,6 +25,10 @@ impl Procs {
             prio: pids
                 .iter()
                 .map(|&p| ((p, T0 + p as u64), Priority::Normal))
+                .collect(),
+            qos: pids
+                .iter()
+                .map(|&p| ((p, T0 + p as u64), Qos::Default))
                 .collect(),
             ..Default::default()
         }
@@ -36,24 +42,36 @@ impl Procs {
 }
 
 impl Actuator for Procs {
-    fn priority(&mut self, t: &Target) -> Result<Priority, ActError> {
-        self.prio
-            .get(&(t.pid, t.created_filetime))
-            .copied()
-            .ok_or(ActError::Gone)
+    fn read(&mut self, t: &Target, action: Action) -> Result<Setting, ActError> {
+        let k = (t.pid, t.created_filetime);
+        if !self.prio.contains_key(&k) {
+            return Err(ActError::Gone);
+        }
+        Ok(match action {
+            Action::LowerPriority => Setting::Priority(self.prio[&k]),
+            Action::Eco => Setting::Qos(self.qos.get(&k).copied().unwrap_or(Qos::Default)),
+        })
     }
-    fn set_priority(&mut self, t: &Target, from: Priority, to: Priority) -> Result<(), ActError> {
+    fn write(&mut self, t: &Target, from: Setting, to: Setting) -> Result<(), ActError> {
         if self.deny_writes {
             return Err(ActError::Denied);
         }
-        let slot = self
-            .prio
-            .get_mut(&(t.pid, t.created_filetime))
-            .ok_or(ActError::Gone)?;
-        if *slot != from {
+        let k = (t.pid, t.created_filetime);
+        let action = match to {
+            Setting::Priority(_) => Action::LowerPriority,
+            Setting::Qos(_) => Action::Eco,
+        };
+        if self.read(t, action)? != from {
             return Err(ActError::Changed);
         }
-        *slot = to;
+        match to {
+            Setting::Priority(p) => {
+                self.prio.insert(k, p);
+            }
+            Setting::Qos(q) => {
+                self.qos.insert(k, q);
+            }
+        }
         self.writes += 1;
         Ok(())
     }
@@ -99,8 +117,8 @@ fn item(pid: u32) -> PlanItem {
             path: r"C:\app.exe".into(),
         }),
         decision: Decision::Propose {
-            from: Priority::Normal,
-            to: Priority::BelowNormal,
+            from: Setting::Priority(Priority::Normal),
+            to: Setting::Priority(Priority::BelowNormal),
         },
     }
 }
@@ -303,12 +321,12 @@ fn corrupt_or_unknown_journal_is_refused_and_kept() {
         assert_eq!(store.data.as_deref(), Some(bad));
     }
     let mut store = Mem {
-        data: Some(r#"{"version":2,"session_id":"s","started_at_unix_ms":1,"entries":[]}"#.into()),
+        data: Some(r#"{"version":3,"session_id":"s","started_at_unix_ms":1,"entries":[]}"#.into()),
         ..Default::default()
     };
     assert_eq!(
         restore(&mut store, &mut procs),
-        Err(JournalError::UnsupportedVersion(2))
+        Err(JournalError::UnsupportedVersion(3))
     );
     assert_eq!(procs.writes, 0);
 }
@@ -348,8 +366,8 @@ fn apply_skips_any_transition_other_than_normal_to_below_normal() {
     let (mut procs, mut store) = (Procs::new(&PIDS), Mem::default());
     let mut it = item(10);
     it.decision = Decision::Propose {
-        from: Priority::Normal,
-        to: Priority::Idle,
+        from: Setting::Priority(Priority::Normal),
+        to: Setting::Priority(Priority::Idle),
     };
     let j = apply(&[&it], &mut store, &mut procs).unwrap();
     assert!(j.entries.is_empty());
@@ -508,4 +526,79 @@ fn status_reports_idle_active_and_recovery_without_writing() {
     assert_eq!(std::fs::read_to_string(store.path()).unwrap(), "{oops");
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn eco(pid: u32) -> PlanItem {
+    let mut it = item(pid);
+    it.action = Action::Eco;
+    let (from, to) = Action::Eco.transition();
+    it.decision = Decision::Propose { from, to };
+    it
+}
+
+/// VIB-8c: a mixed session (priority + eco) applies and restores both, in
+/// reverse order, and an eco target whose QoS was changed by the app is a conflict.
+#[test]
+fn eco_and_priority_in_one_session() {
+    let (mut procs, mut store) = (Procs::new(&[1, 2, 3]), Mem::default());
+    let (a, b, c) = (item(1), eco(2), eco(3));
+    let j = apply(&[&a, &b, &c], &mut store, &mut procs).unwrap();
+    assert_eq!(states(&j), [EntryState::Applied; 3]);
+    assert_eq!(procs.get(1), Some(Priority::BelowNormal));
+    assert_eq!(
+        procs.get(2),
+        Some(Priority::Normal),
+        "eco leaves priority alone"
+    );
+    assert_eq!(procs.qos[&(2, T0 + 2)], Qos::Eco);
+
+    procs.qos.insert((3, T0 + 3), Qos::High); // the app chose full speed itself
+    let r = restore(&mut store, &mut procs).unwrap();
+    assert!(r.closed);
+    assert_eq!(
+        states(r.journal.as_ref().unwrap()),
+        [
+            EntryState::Restored,
+            EntryState::Restored,
+            EntryState::Conflict
+        ]
+    );
+    assert_eq!(procs.get(1), Some(Priority::Normal));
+    assert_eq!(procs.qos[&(2, T0 + 2)], Qos::Default);
+    assert_eq!(procs.qos[&(3, T0 + 3)], Qos::High, "never overwritten");
+}
+
+/// E8: a session opened by v0.1.0-alpha.2 (journal v1, priority only) can still
+/// be restored; a v1 journal claiming an eco entry is refused; a tampered eco
+/// entry (anything but default -> eco) is refused.
+#[test]
+fn v1_journals_stay_restorable_and_eco_entries_are_strict() {
+    let (mut procs, mut store) = (Procs::new(&[1, 2]), Mem::default());
+    apply(&[&item(1), &eco(2)], &mut store, &mut procs).unwrap();
+    let v2 = store.data.clone().unwrap();
+    assert!(v2.contains(r#""version":2"#), "{v2}");
+
+    // Only the priority entry, written as v1.
+    let (mut p1, mut s1) = (Procs::new(&[1]), Mem::default());
+    apply(&[&item(1)], &mut s1, &mut p1).unwrap();
+    s1.data = Some(s1.data.unwrap().replace(r#""version":2"#, r#""version":1"#));
+    assert!(restore(&mut s1, &mut p1).unwrap().closed);
+    assert_eq!(p1.get(1), Some(Priority::Normal));
+
+    let as_v1 = v2.replace(r#""version":2"#, r#""version":1"#);
+    assert!(matches!(
+        journal_from_json(&as_v1),
+        Err(JournalError::Corrupt(_))
+    ));
+    for (from, to) in [
+        (r#""before":"default""#, r#""before":"high""#),
+        (r#""expected":"eco""#, r#""expected":"high""#),
+    ] {
+        assert!(v2.contains(from), "{from}");
+        let bad = v2.replace(from, to);
+        assert!(
+            matches!(journal_from_json(&bad), Err(JournalError::Corrupt(_))),
+            "{to}"
+        );
+    }
 }

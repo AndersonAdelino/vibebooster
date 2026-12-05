@@ -14,8 +14,14 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use vibebooster_core::{
     ActError, Action, Actuator, Decision, FileStore, Journal, JournalError, PlanItem, Priority,
-    SessionLock, Source, Store, Target, Win32Actuator, Win32Source, apply, restore,
+    Qos, SessionLock, Setting, Source, Store, Target, Win32Actuator, Win32Source, apply, restore,
 };
+
+/// True if the target is in neither its original priority nor its original QoS.
+fn touched(act: &mut Win32Actuator, t: &Target) -> bool {
+    act.read(t, Action::LowerPriority) != Ok(Setting::Priority(Priority::Normal))
+        || act.read(t, Action::Eco) != Ok(Setting::Qos(Qos::Default))
+}
 
 const RUNS: u64 = 25; // per phase: 25 kills during apply + 25 during restore
 const TARGETS: usize = 3;
@@ -56,13 +62,13 @@ impl<S: Store> Store for Slow<S> {
     }
 }
 impl<A: Actuator> Actuator for Slow<A> {
-    fn priority(&mut self, t: &Target) -> Result<Priority, ActError> {
+    fn read(&mut self, t: &Target, action: Action) -> Result<Setting, ActError> {
         self.nap();
-        self.inner.priority(t)
+        self.inner.read(t, action)
     }
-    fn set_priority(&mut self, t: &Target, from: Priority, to: Priority) -> Result<(), ActError> {
+    fn write(&mut self, t: &Target, from: Setting, to: Setting) -> Result<(), ActError> {
         self.nap();
-        self.inner.set_priority(t, from, to)
+        self.inner.write(t, from, to)
     }
 }
 
@@ -127,17 +133,24 @@ fn decode(s: &str) -> Vec<Target> {
         .collect()
 }
 
+/// Mixed session: the middle target gets EcoQoS, the others lower priority.
 fn items(ts: &[Target]) -> Vec<PlanItem> {
     ts.iter()
-        .map(|t| PlanItem {
-            rule_id: format!("crash-{}", t.pid),
-            rule_reason: "crash test".into(),
-            action: Action::LowerPriority,
-            target: Some(t.clone()),
-            decision: Decision::Propose {
-                from: Priority::Normal,
-                to: Priority::BelowNormal,
-            },
+        .enumerate()
+        .map(|(i, t)| {
+            let action = if i == 1 {
+                Action::Eco
+            } else {
+                Action::LowerPriority
+            };
+            let (from, to) = action.transition();
+            PlanItem {
+                rule_id: format!("crash-{}", t.pid),
+                rule_reason: "crash test".into(),
+                action,
+                target: Some(t.clone()),
+                decision: Decision::Propose { from, to },
+            }
         })
         .collect()
 }
@@ -202,10 +215,7 @@ fn run_and_kill(mode: &str, dir: &Path, ts: &[Target], seed: u64) {
 /// Returns (label, landed mid-way).
 fn kill_point(dir: &Path, ts: &[Target]) -> (String, bool) {
     let mut act = Win32Actuator::default();
-    let lowered = ts
-        .iter()
-        .filter(|t| act.priority(t) == Ok(Priority::BelowNormal))
-        .count();
+    let lowered = ts.iter().filter(|t| touched(&mut act, t)).count();
     let journal = match FileStore::new(dir).load() {
         Ok(None) => "none".to_string(),
         Ok(Some(j)) => {
@@ -217,7 +227,7 @@ fn kill_point(dir: &Path, ts: &[Target]) -> (String, bool) {
     };
     let mid = (lowered > 0 && lowered < ts.len()) || journal.contains("pending");
     (
-        format!("lowered {lowered}/{}, journal {journal}", ts.len()),
+        format!("changed {lowered}/{}, journal {journal}", ts.len()),
         mid,
     )
 }
@@ -249,10 +259,9 @@ fn assert_all_normal_after_restore(dir: &Path, ts: &[Target], seed: u64) {
         .unwrap_or_else(|e| panic!("seed {seed}: restore failed: {e}"));
     assert!(r.closed, "seed {seed}: session left open: {:?}", r.journal);
     for t in ts {
-        assert_eq!(
-            act.priority(t),
-            Ok(Priority::Normal),
-            "seed {seed}: PID {} not back to normal",
+        assert!(
+            !touched(&mut act, t),
+            "seed {seed}: PID {} not back to normal priority and default QoS",
             t.pid
         );
     }

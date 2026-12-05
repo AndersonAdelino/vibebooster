@@ -24,12 +24,13 @@ fn ask_each<'a>(
         };
         write!(
             out,
-            "\n[{}] {} PID {}\n    {}\n    why: {}\n    {} -> {}. Apply? [y/N] ",
+            "\n[{}] {} PID {}\n    {}\n    why: {}\n    {}: {} -> {}. Apply? [y/N] ",
             i.rule_id,
             t.name,
             t.pid,
             t.path,
             i.rule_reason,
+            i.action.as_str(),
             from.as_str(),
             to.as_str()
         )?;
@@ -46,11 +47,13 @@ fn ask_each<'a>(
 }
 
 const BOOST_WARNING: &str = "\
-EXPERIMENTAL: not independently reviewed and not part of any release.
-- Priority only changes how Windows shares CPU time. It does not free memory
-  or speed up disk; no gain is promised.
-- Programs started by a lowered process also start at below normal priority.
-  `vibebooster restore` reports them but does not change them.
+EXPERIMENTAL.
+- lower_priority only changes how Windows shares CPU time. eco (EcoQoS) asks
+  Windows to run the process slower and more efficiently, even when the CPU is
+  idle. Neither frees memory or speeds up disk; no gain is promised.
+- Programs started by a lowered process also start at below normal priority
+  (EcoQoS is not inherited). `vibebooster restore` reports them but does not
+  change them.
 - Undo everything with: vibebooster restore";
 
 pub fn run_boost(o: &Opts) -> ExitCode {
@@ -75,7 +78,19 @@ pub fn run_boost(o: &Opts) -> ExitCode {
         Err(code) => return code,
     };
     let plan = vibebooster_core::plan(&s, &vibebooster_core::protect(&s), &rules);
-    let proposed: Vec<&PlanItem> = plan.proposed().collect();
+    let mut proposed: Vec<&PlanItem> = plan.proposed().collect();
+    if !cfg!(feature = "experimental-eco") {
+        proposed.retain(|i| {
+            let eco = i.action == vibebooster_core::Action::Eco;
+            if eco {
+                println!(
+                    "  skipped [{}]: eco is not available in this build (no measured gain yet)",
+                    i.rule_id
+                );
+            }
+            !eco
+        });
+    }
     if proposed.is_empty() {
         println!(
             "Nothing to propose (see `vibebooster boost --dry-run` for why). Nothing changed."
@@ -182,8 +197,8 @@ mod tests {
                 path: r"C:\a.exe".into(),
             }),
             decision: Decision::Propose {
-                from: vibebooster_core::Priority::Normal,
-                to: vibebooster_core::Priority::BelowNormal,
+                from: vibebooster_core::Setting::Priority(vibebooster_core::Priority::Normal),
+                to: vibebooster_core::Setting::Priority(vibebooster_core::Priority::BelowNormal),
             },
         }
     }

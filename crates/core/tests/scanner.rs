@@ -71,6 +71,7 @@ fn details(created: u64) -> ProcessDetails {
         private_working_set_bytes: Some(4 << 20),
         working_set_bytes: Some(8 << 20),
         priority: Some(Priority::Normal),
+        qos: None,
     }
 }
 

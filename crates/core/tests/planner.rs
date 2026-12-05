@@ -186,3 +186,51 @@ fn plan_json_is_explicit_about_consent() {
     ), "{j}");
     assert!(j.contains(r#""target":null,"decision":"skip","skip_reason":"rule_disabled""#));
 }
+
+/// VIB-8c (E2): eco only replaces the Windows default; an app's own QoS choice,
+/// or an unreadable one, is skipped; revalidation checks QoS, not priority.
+#[test]
+fn eco_only_replaces_the_default_qos() {
+    use vibebooster_core::Qos;
+    let rules = parse_rules(
+        r#"
+schema_version = 1
+
+[[rule]]
+id = "eco"
+enabled = true
+action = "eco"
+match_name = "spotify.exe"
+match_path = 'C:\Apps\Spotify\Spotify.exe'
+reason = "Background"
+"#,
+    )
+    .unwrap();
+    let mut s = snapshot(&workspace());
+    let decisions = |s: &Snapshot| -> Vec<String> {
+        plan(s, &protect(s), &rules)
+            .items
+            .iter()
+            .map(|i| match &i.decision {
+                Decision::Propose { from, to } => format!("{}>{}", from.as_str(), to.as_str()),
+                Decision::Skip(k) => k.label().to_string(),
+            })
+            .collect()
+    };
+    assert_eq!(decisions(&s), ["default>eco", "default>eco"]);
+
+    let i = s.processes.iter().position(|p| p.pid == 4000).unwrap();
+    let j = s.processes.iter().position(|p| p.pid == 4100).unwrap();
+    s.processes[i].details.qos = Some(Qos::High);
+    s.processes[j].details.qos = None;
+    assert_eq!(decisions(&s), ["qos_not_default", "qos_unknown"]);
+
+    // A priority change does not invalidate an eco item; a QoS change does.
+    let s = snapshot(&workspace());
+    let p = plan(&s, &protect(&s), &rules);
+    let mut fresh = snapshot(&workspace());
+    fresh.processes[i].details.priority = Some(Priority::BelowNormal);
+    assert_eq!(revalidate(&p.items[0], &fresh, &protect(&fresh)), Ok(()));
+    fresh.processes[i].details.qos = Some(Qos::Eco);
+    assert!(revalidate(&p.items[0], &fresh, &protect(&fresh)).is_err());
+}

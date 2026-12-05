@@ -12,7 +12,7 @@ Format: strict subset of TOML parsed by `crates/core/src/rules.rs` (no dependenc
 |---|---|---|
 | `id` | string | 1-64 chars `a-z 0-9 -`, unique |
 | `enabled` | bool | required; examples ship `false` |
-| `action` | string | only `lower_priority` |
+| `action` | string | `lower_priority` (normal → below normal) or `eco` (QoS default → EcoQoS) |
 | `match_name` | string | exe file name |
 | `match_path` | string | absolute `X:\...` path ending in `match_name` |
 | `reason` | string | non-empty, shown in the plan |

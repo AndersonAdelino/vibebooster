@@ -392,9 +392,12 @@ fn plan(ui: &mut egui::Ui, d: &Data) {
                 .as_ref()
                 .map_or(String::new(), |t| format!(" · PID {} {}", t.pid, t.name));
             let what = match &it.decision {
-                Decision::Propose { from, to } => {
-                    format!("would lower {} → {}", from.as_str(), to.as_str())
-                }
+                Decision::Propose { from, to } => format!(
+                    "would apply {}: {} → {}",
+                    it.action.as_str(),
+                    from.as_str(),
+                    to.as_str()
+                ),
                 Decision::Skip(Skip::Protected(rs)) => format!(
                     "skipped: protected ({})",
                     rs.iter().map(|r| r.label()).collect::<Vec<_>>().join(", ")

@@ -202,6 +202,10 @@ pub fn plan(p: &Plan) -> String {
                         o.push(',');
                         string(&mut o, "current_priority", p.as_str());
                     }
+                    Skip::QosNotDefault(q) => {
+                        o.push(',');
+                        string(&mut o, "current_qos", q.as_str());
+                    }
                     _ => {}
                 }
             }
@@ -249,6 +253,9 @@ fn process(o: &mut String, p: &Process) {
     o.push(',');
     key(o, "priority");
     opt_str(o, d.priority.map(|p| p.as_str()));
+    o.push(',');
+    key(o, "qos");
+    opt_str(o, d.qos.map(|q| q.as_str()));
     o.push('}');
 }
 
